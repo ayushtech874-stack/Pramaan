@@ -1,0 +1,63 @@
+import { Queue, Worker } from "bullmq";
+import { Redis } from "ioredis";
+import pg from "pg";
+import { loadWorkerConfig } from "./config.js";
+import { processExtractBillJob, type ExtractBillJobData } from "./processor.js";
+import { S3WorkerStorageProvider } from "./storage.js";
+import {
+  enqueueExtractBillIdempotent,
+  recoverStuckBills,
+} from "./stuck-jobs.js";
+
+const env = loadWorkerConfig();
+const pool = new pg.Pool({ connectionString: env.DATABASE_URL });
+const storage = new S3WorkerStorageProvider({
+  endpoint: env.S3_ENDPOINT,
+  region: env.S3_REGION,
+  bucket: env.S3_BUCKET,
+  accessKeyId: env.S3_ACCESS_KEY,
+  secretAccessKey: env.S3_SECRET_KEY,
+});
+
+const queueConn = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
+const workerConn = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
+
+const queue = new Queue<ExtractBillJobData>("extract-bill", {
+  connection: queueConn,
+});
+
+const worker = new Worker<ExtractBillJobData>(
+  "extract-bill",
+  async (job) => {
+    return processExtractBillJob({ pool, storage, data: job.data });
+  },
+  { connection: workerConn, concurrency: 3 }
+);
+
+worker.on("failed", (job, err) => {
+  console.error(`Job ${job?.id} failed:`, err.message);
+});
+
+const stuckTimer = setInterval(() => {
+  recoverStuckBills(pool, (data) =>
+    enqueueExtractBillIdempotent(queue, data)
+  ).catch((err) => {
+    console.error("Stuck bill recovery error:", err instanceof Error ? err.message : err);
+  });
+}, 60_000);
+
+console.log("Pramaan worker listening on queue 'extract-bill' (Phase 3 MOCK mode)");
+
+async function shutdown() {
+  clearInterval(stuckTimer);
+  await worker.close();
+  await queue.close();
+  await workerConn.quit();
+  await queueConn.quit();
+  await storage.close();
+  await pool.end();
+  process.exit(0);
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

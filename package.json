@@ -3,7 +3,8 @@
   "private": true,
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "eval"
   ],
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",

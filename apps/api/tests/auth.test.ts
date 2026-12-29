@@ -353,6 +353,20 @@ describe("Phase 1(c): Auth Endpoints, Cookies, CSRF, Rate Limit & DB Checks", ()
     const blockedJson = (await blockedMe.json()) as { code: string };
     expect(blockedJson.code).toBe("MUST_CHANGE_PASSWORD");
 
+    // Staff cannot reuse the same temporary password as the new password
+    const samePwRes = await fetch(`${baseUrl}/v1/auth/change-password`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${staffBody.accessToken}`,
+      },
+      body: JSON.stringify({
+        currentPassword: "temppass123",
+        newPassword: "temppass123",
+      }),
+    });
+    expect(samePwRes.status).toBe(400);
+
     // Staff changes password
     const changeRes = await fetch(`${baseUrl}/v1/auth/change-password`, {
       method: "POST",
@@ -399,7 +413,7 @@ describe("Phase 1(c): Auth Endpoints, Cookies, CSRF, Rate Limit & DB Checks", ()
       headers: { authorization: `Bearer ${changeBody.accessToken}` },
     });
     expect(afterRemoval.status).toBe(401);
-  });
+  }, 15_000);
 
   it("rate limits signup and login", async () => {
     const limitedApp = createApp({

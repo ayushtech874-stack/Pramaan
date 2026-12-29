@@ -359,11 +359,12 @@ sequenceDiagram
 - **No orphaned users:** Deleting `users` before `shops` (while holding the `shops` `FOR UPDATE` lock) guarantees zero orphaned users and zero dangling `refresh_tokens`.
 - **Re-authentication on destructive action:** `DELETE /v1/account` requires both the owner's current password and `"DELETE"` confirmation, and both `change-password` and `DELETE /v1/account` are rate-limited per user.
 - **Fail-closed production cookies:** `loadConfig()` refuses to start if `NODE_ENV=production` and `COOKIE_SECURE=false`.
-- **User-row lock ordering (migration `003`):** Both `auth_rotate_refresh_token` and `auth_change_password` lock the `users` row *before* updating `refresh_tokens`, preventing deadlocks and guaranteeing no refresh token from a concurrent refresh survives a password change.
+- **User-row lock ordering (migration `003`):** Both `auth_rotate_refresh_token` and `auth_change_password` lock the `users` row *before* updating `refresh_tokens`, preventing deadlocks and guaranteeing no refresh token from a concurrent refresh survives a password change. (Edge note: a refresh that collides with a password change may be treated as token reuse and log the user out—which fails on the safe side.)
 - **Known limits of Phase 1 (recorded for later phases):**
   1. Access tokens stay valid for up to 15 minutes after a password change or logout (because JWT verification only rejects deleted memberships, not still-valid JWTs after a voluntary logout/password change).
   2. `POST /v1/auth/signup` reveals whether an email is already registered (`409 Conflict`), even though `POST /v1/auth/login` hides it.
   3. Rate limits are per IP (on signup/login) and stored in memory, so deployment behind a reverse proxy or across multiple instances will need `trust proxy` + a Redis-backed store in Phase 10.
+  4. **CORS (web phase decision):** There is no CORS middleware in `app.ts` yet. When building `apps/web`, decide between a same-origin proxy (Next.js rewrites/BFF) and CORS with `credentials: true` restricted to `CORS_ORIGIN`.
 
 ---
 

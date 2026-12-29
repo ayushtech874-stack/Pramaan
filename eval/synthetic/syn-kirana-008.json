@@ -1,0 +1,56 @@
+{
+  "supplier": {
+    "name": "Lakshmi FMCG Supply",
+    "gstin": "33AABCL5522K1Z1"
+  },
+  "bill": {
+    "number": "LF-915",
+    "date": "2026-12-24"
+  },
+  "items": [
+    {
+      "raw_name": "BRU INSTANT COFFEE 50G",
+      "quantity": "8",
+      "free_quantity": null,
+      "unit": "pcs",
+      "rate": "105.00",
+      "discount": null,
+      "tax_rate": "18.00",
+      "tax_amount": null,
+      "amount": "840.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "GOOD DAY BUTTER 100G",
+      "quantity": "20",
+      "free_quantity": null,
+      "unit": "pcs",
+      "rate": "18.00",
+      "discount": null,
+      "tax_rate": "18.00",
+      "tax_amount": null,
+      "amount": "360.00",
+      "batch": null,
+      "expiry": null
+    }
+  ],
+  "totals": {
+    "taxable": "1016.95",
+    "cgst": "91.53",
+    "sgst": "91.53",
+    "igst": null,
+    "other": null,
+    "round_off": "-0.01",
+    "total": "1200.00"
+  },
+  "meta": {
+    "bill_id": "syn-kirana-008",
+    "supplier_key": "syn-lakshmi-fmcg",
+    "split": "test",
+    "source": "synthetic",
+    "style": "printed",
+    "quality": "blurred",
+    "pages": 1
+  }
+}

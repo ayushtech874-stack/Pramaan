@@ -21,7 +21,8 @@ function quoteLiteral(value: string): string {
  */
 export async function runMigrations(
   adminConnectionString: string,
-  appPassword?: string
+  appPassword?: string,
+  sweeperPassword?: string
 ): Promise<string[]> {
   const pool = new pg.Pool({ connectionString: adminConnectionString });
   const appliedNow: string[] = [];
@@ -72,6 +73,12 @@ export async function runMigrations(
       );
     }
 
+    if (sweeperPassword) {
+      await pool.query(
+        `ALTER ROLE pramaan_file_sweeper WITH LOGIN PASSWORD ${quoteLiteral(sweeperPassword)}`
+      );
+    }
+
     return appliedNow;
   } finally {
     await pool.end();
@@ -93,7 +100,7 @@ if (isDirectRun) {
     process.exit(1);
   }
 
-  runMigrations(adminUrl, appPassword)
+  runMigrations(adminUrl, appPassword, process.env.PRAMAAN_SWEEPER_PASSWORD)
     .then((applied) => {
       console.log(
         applied.length > 0

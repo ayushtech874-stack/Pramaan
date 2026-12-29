@@ -95,7 +95,7 @@ A passed check means the numbers agree, not that the bill is genuine.
 ### Stack
 | Layer | Choice |
 | :--- | :--- |
-| Web | Next.js, TypeScript, Tailwind |
+| Web | React, Vite, React Router, TypeScript, Tailwind |
 | API | Node.js, Express 5, Zod |
 | Database | PostgreSQL, `pg_trgm` |
 | Jobs | BullMQ, Redis |

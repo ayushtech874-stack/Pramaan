@@ -29,4 +29,21 @@ describe("GET /v1/health", () => {
     const body = await res.json();
     expect(body).toEqual({ status: "ok", service: "pramaan-api" });
   });
+
+  it("returns 400 for malformed JSON and 413 for oversized body", async () => {
+    const badJson = await fetch(`${baseUrl}/v1/health`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{not valid json",
+    });
+    expect(badJson.status).toBe(400);
+
+    const tooLargeBody = JSON.stringify({ pad: "a".repeat(1_100_000) });
+    const tooLarge = await fetch(`${baseUrl}/v1/health`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: tooLargeBody,
+    });
+    expect(tooLarge.status).toBe(413);
+  });
 });

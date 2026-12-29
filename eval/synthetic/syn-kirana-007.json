@@ -1,0 +1,56 @@
+{
+  "supplier": {
+    "name": "Lakshmi FMCG Supply",
+    "gstin": "33AABCL5522K1Z1"
+  },
+  "bill": {
+    "number": "LF-901",
+    "date": "2026-12-23"
+  },
+  "items": [
+    {
+      "raw_name": "DETTOL SOAP 125G",
+      "quantity": "12",
+      "free_quantity": null,
+      "unit": "pcs",
+      "rate": "40.00",
+      "discount": null,
+      "tax_rate": "18.00",
+      "tax_amount": null,
+      "amount": "480.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "COLGATE MAXFRESH 150G",
+      "quantity": "6",
+      "free_quantity": null,
+      "unit": "pcs",
+      "rate": "95.00",
+      "discount": null,
+      "tax_rate": "18.00",
+      "tax_amount": null,
+      "amount": "570.00",
+      "batch": null,
+      "expiry": null
+    }
+  ],
+  "totals": {
+    "taxable": "889.83",
+    "cgst": "80.09",
+    "sgst": "80.09",
+    "igst": null,
+    "other": null,
+    "round_off": "-0.01",
+    "total": "1050.00"
+  },
+  "meta": {
+    "bill_id": "syn-kirana-007",
+    "supplier_key": "syn-lakshmi-fmcg",
+    "split": "test",
+    "source": "synthetic",
+    "style": "printed",
+    "quality": "clean",
+    "pages": 1
+  }
+}

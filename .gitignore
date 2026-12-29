@@ -9,3 +9,5 @@ coverage/
 # Never commit real bills or uploaded samples
 uploads/
 tmp/
+eval/private/
+eval/results/

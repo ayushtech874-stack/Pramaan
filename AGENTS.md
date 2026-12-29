@@ -12,6 +12,9 @@ Follow these rules in every task without being reminded.
 - Work one phase at a time. Show a plan and wait for user approval before coding.
 - Make small changes. Write tests, run them, and report the real output. Never say something works if you have not run it.
 - Scope every database query by shop. Never commit secrets or real bills.
+- Never enable billing or call a paid model or service.
+- Free tier: send **synthetic** bills only. Code must refuse any file in `eval/private` or any ground truth with `source: "real"`.
+- Skip `gpt-6-luna` for now; keep its adapter in code but disabled.
 - After a phase is committed, never edit an applied migration; add a new numbered one instead. Never reset a database without asking the user first.
 - Stop at the end of each phase and wait for the user.
 

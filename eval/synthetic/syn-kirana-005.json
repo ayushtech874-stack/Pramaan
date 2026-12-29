@@ -1,0 +1,56 @@
+{
+  "supplier": {
+    "name": "श्री बालाजी किराना भंडार",
+    "gstin": "07AABCB1234F1Z2"
+  },
+  "bill": {
+    "number": "HB-219",
+    "date": "2026-12-22"
+  },
+  "items": [
+    {
+      "raw_name": "चीनी 1kg",
+      "quantity": "15",
+      "free_quantity": null,
+      "unit": "kg",
+      "rate": "42.00",
+      "discount": null,
+      "tax_rate": "5.00",
+      "tax_amount": null,
+      "amount": "630.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "सरसों तेल 1L",
+      "quantity": "4",
+      "free_quantity": null,
+      "unit": "pcs",
+      "rate": "160.00",
+      "discount": null,
+      "tax_rate": "5.00",
+      "tax_amount": null,
+      "amount": "640.00",
+      "batch": null,
+      "expiry": null
+    }
+  ],
+  "totals": {
+    "taxable": "1209.52",
+    "cgst": "30.24",
+    "sgst": "30.24",
+    "igst": null,
+    "other": "15.00",
+    "round_off": "0.00",
+    "total": "1285.00"
+  },
+  "meta": {
+    "bill_id": "syn-kirana-005",
+    "supplier_key": "syn-hindi-bhandar",
+    "split": "dev",
+    "source": "synthetic",
+    "style": "printed",
+    "quality": "blurred",
+    "pages": 1
+  }
+}

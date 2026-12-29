@@ -302,6 +302,13 @@ export function createAuthRouter(
       const auth = req.auth!;
       const { currentPassword, newPassword } = parsed.data;
 
+      if (newPassword === currentPassword) {
+        res.status(400).json({
+          error: "New password must be different from current password",
+        });
+        return;
+      }
+
       try {
         const currentHash = await withShopTransaction(
           pool,

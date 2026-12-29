@@ -56,6 +56,9 @@ describe("Phase 1(d): Members, Account Deletion & Migration 002 Lock", () => {
       "001_init_auth_rls.sql",
       "002_lock_shop_for_account_and_staff.sql",
       "003_lock_user_on_refresh_and_password_change.sql",
+      "004_bills_files_jobs.sql",
+      "005_sweeper_orphan_and_stuck_jobs.sql",
+      "006_derived_pages_and_corrections.sql",
     ]);
 
     appPool = createAppPool(TEST_APP_URL);
@@ -83,9 +86,11 @@ describe("Phase 1(d): Members, Account Deletion & Migration 002 Lock", () => {
   });
 
   afterAll(async () => {
-    await new Promise<void>((resolve, reject) => {
-      server?.close((err) => (err ? reject(err) : resolve()));
-    });
+    if (server) {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
     await appPool?.end();
     await adminPool?.end();
   });

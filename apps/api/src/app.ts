@@ -7,12 +7,21 @@ import {
   createAuthRouter,
   type AuthRateLimitOptions,
 } from "./modules/auth/routes.js";
+import type { BillJobQueue } from "./modules/bills/queue.js";
+import {
+  createBillsRouter,
+  type BillsRateLimitOptions,
+} from "./modules/bills/routes.js";
 import { createMembersRouter } from "./modules/members/routes.js";
+import type { StorageProvider } from "./storage/provider.js";
 
 export interface CreateAppOptions {
   pool?: pg.Pool;
   config?: AppConfig;
+  storage?: StorageProvider;
+  jobQueue?: BillJobQueue;
   authRateLimit?: AuthRateLimitOptions;
+  uploadRateLimit?: BillsRateLimitOptions;
 }
 
 /**
@@ -20,6 +29,10 @@ export interface CreateAppOptions {
  */
 export function createApp(options: CreateAppOptions = {}) {
   const app = express();
+  // Only trust X-Forwarded-For when explicitly behind a known proxy (TRUST_PROXY > 0).
+  if (options.config && options.config.trustProxy > 0) {
+    app.set("trust proxy", options.config.trustProxy);
+  }
 
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
@@ -38,10 +51,32 @@ export function createApp(options: CreateAppOptions = {}) {
       "/v1/account",
       createAccountRouter(options.pool, options.config, options.authRateLimit)
     );
+    if (options.storage && options.jobQueue) {
+      app.use(
+        "/v1/bills",
+        createBillsRouter({
+          pool: options.pool,
+          config: options.config,
+          storage: options.storage,
+          jobQueue: options.jobQueue,
+          uploadRateLimit: options.uploadRateLimit,
+        })
+      );
+    }
   }
 
-  // Generic error handler — never leak stack traces or sensitive internals
+  // Handle body-parser errors (malformed JSON -> 400, oversized body -> 413)
+  // and fall back to generic 500 without leaking stack traces or internals
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const bodyErr = err as { type?: string; status?: number; statusCode?: number };
+    if (bodyErr.type === "entity.parse.failed" || bodyErr.status === 400) {
+      res.status(400).json({ error: "Invalid JSON payload" });
+      return;
+    }
+    if (bodyErr.type === "entity.too.large" || bodyErr.status === 413) {
+      res.status(413).json({ error: "Request body too large" });
+      return;
+    }
     console.error("Unhandled API error:", err instanceof Error ? err.message : err);
     res.status(500).json({ error: "Internal server error" });
   });

@@ -1,35 +1,32 @@
 # Pramaan — Progress Tracker
 
 ## Current Phase
-**Phase 1:** Repository, database, authentication, shop isolation — **Complete (Steps 1a–1d done; waiting for user review before Phase 2)**
+**Phase 4 — Step 4(b) complete (73/73 tests passing + web production build verified); Step 4(c) not started**
+*(Phase 0, 1, 3 closed; Phase 2 synthetic baseline done — `gemini-3.5-flash-lite`: 60% v1, 100% parser v2; real bills and `gemini-3.8-flash` pending)*
 
 ## Done
-- Read `docs/Pramaan PRD, SRS, tech spec and build plan.pdf` (Version 1.0 draft, 23 December 2026).
-- Created `AGENTS.md` with permanent project, working method, journal, and phase rules.
-- Created `CLAUDE.md` referencing `@AGENTS.md`.
-- Created `docs/spec.md` from the PDF, incorporating Phase 0 and Phase 1 plan refinements.
-- Created `docs/PROGRESS.md`.
-- Created `docs/CHECKLIST.md` and added the checklist rule to `AGENTS.md`.
-- Created `docs/journal/index.md` and `docs/journal/phase-0.md`.
-- **Phase 1(a):** Created `npm` workspaces monorepo (`packages/shared`, `apps/api`, `apps/web`, `apps/worker`, `eval`), `docker-compose.yml` (Postgres 16 + Redis 7), `.env.example`, `.gitignore`, shared Zod auth schemas (with 8-char min password), Express 5 `/v1/health` endpoint, and Vitest tests (4/4 passing).
-- **Phase 1(b):** Started Docker Postgres 16 + Redis 7 + dedicated `postgres_test` (`pramaan_test` on port 5433, tmpfs). Created `apps/api/migrations/001_init_auth_rls.sql`, `apps/api/src/db/migrate.ts`, and `apps/api/src/db/pool.ts`. Configured `pramaan_app` (`NOSUPERUSER NOBYPASSRLS`, password set via `PRAMAAN_APP_PASSWORD` env var in `migrate.ts`), `pramaan_auth_definer` (`NOLOGIN BYPASSRLS`), `FORCE ROW LEVEL SECURITY` on all 4 tables, column-restricted `users` grants, zero direct grants on `refresh_tokens`, and hardened `SECURITY DEFINER` functions reading transaction-local `app.current_shop_id` + `app.current_user_id`. Recreated dev `pramaan` DB cleanly and verified all 12 functions + 13/13 Vitest tests passing (including 9 verbose isolation tests).
-- **Phase 1(c):** Implemented `apps/api/src/config/env.ts` (strict startup validation, no default JWT secret), `apps/api/src/modules/auth/crypto.ts` (`argon2id` outside DB transactions, timing-equalized dummy hash, `SHA-256` refresh token hashing, `jose` HS256 access tokens), `apps/api/src/middleware/auth.ts` (DB membership/role/`must_change_password` check on every request + CSRF guard), `apps/api/src/modules/auth/routes.ts` (`signup`, `login`, atomic `refresh`, `logout`, `change-password`, `me`, rate limiting, `HttpOnly` cookie), and `apps/api/tests/auth.test.ts`. Verified 21/21 Vitest tests passing.
-- **Phase 1(d):** Added migration `002_lock_shop_for_account_and_staff.sql` (grants `UPDATE` on `shops` to `pramaan_auth_definer` and locks `shops` row `FOR UPDATE` in `auth_create_staff_member` and `auth_delete_shop_account`), applied it to dev & test DBs, added `requireRole`, implemented `GET/POST/DELETE /v1/members` and `DELETE /v1/account`, and verified 24/24 Vitest tests passing (including the concurrent add-staff + delete-account race test).
-- **Phase 1 Review Fixes:** Added per-user rate limiting on `POST /v1/auth/change-password` and `DELETE /v1/account`, made `loadConfig` refuse `COOKIE_SECURE=false` when `NODE_ENV=production`, and added migration `003_lock_user_on_refresh_and_password_change.sql` (locks `users` row before `refresh_tokens` in `auth_rotate_refresh_token` so concurrent refresh + password change leaves zero active tokens). Recorded known v1 limits in `docs/journal/phase-1.md`.
+- **Phase 0:** Rules (`AGENTS.md`, `CLAUDE.md`), `docs/spec.md`, `docs/PROGRESS.md`, `docs/CHECKLIST.md`, `docs/journal/`.
+- **Phase 1 (Closed):** Monorepo (`npm` workspaces), Docker (`postgres`, `postgres_test`, `redis`), migrations `001`–`003`, roles (`pramaan_app`, `pramaan_auth_definer`), RLS + column grants, `/v1/auth/*` (`argon2id`, `HttpOnly` cookie, CSRF, per-user/IP rate limits, `must_change_password`), `/v1/members`, `/v1/account`, and 28/28 passing Vitest tests.
+- **Phase 2(a):** Verified model IDs, pricing, 2027 schedules, and data terms (`gpt-6-luna` is **active** at $0.10/$0.50 per 1M tokens — `gpt-5.4-nano` is the one deprecated Oct 1, 2026 / retiring Apr 1, 2027; `gemini-3.5-flash-lite` $0.30/$2.50; `gemini-3.8-flash` $0.75/$3.75 doubling 2027-01-01 to $1.50/$7.50). Added `eval/private/` & `eval/results/` to `.gitignore`. Created `packages/shared/src/extraction.ts` (Extraction Contract + `BoundingBoxSchema`), `eval/` workspace, `eval/src/score.ts` (precision/recall line matching, null-invention penalty, supplier-split validator, bounding-box IoU), `eval/synthetic/syn-kirana-001.json`, and `eval/tests/score.test.ts` (6/6 passing, zero API calls).
+- **Phase 2(c) Synthetic Baseline:**
+  - **v1 baseline (`summary.json`):** Ran all 10 synthetic bills on `gemini-3.5-flash-lite` (free tier): 6/10 passed 100%, 4/10 (`001`, `004`, `007`, `010`) failed schema validation solely because `tax_rate` included `%` (`"5.00%"` etc.), `0` not run, `0` invented-null errors. `gemini-3.8-flash` returned `HTTP 503` and stopped immediately (`10` not run).
+  - **Parser v2 (`summary-parser-v2.json`, offline re-score, zero API calls):** Added `parseExtractionOutput()` in `eval/src/extract.ts` stripping one trailing `%` from `items[].tax_rate` only. Re-scoring saved raw outputs yielded **10/10 schema valid (100%)**, `keyHeaderAccuracy: 100%`, `allFieldsNonNullAccuracy: 100%`, `0` wrong fields *(note: `007` and `010` are `test` bills whose `%` failures were already seen in v1)*. Labels, images, prompt, and scorer were not changed.
 
 ## Pending
-- **Phase 2:** Extraction script and evaluation (requires sample bills / labelling rules from shop visits and model comparison plan approval).
-- **Web Phase Note:** Web client must serialize refresh requests so only one refresh runs at a time, including across browser tabs (e.g., via `navigator.locks` / `BroadcastChannel`).
-- **Phases 3–10:** Upload/jobs, review, matching, reports, pilots, deploy.
-- **Phase 2:** Extraction script and evaluation.
-- **Phase 3:** Upload, storage, background jobs.
-- **Phase 4:** Consistency checks, duplicates, review screen.
-- **Phase 5:** Product matching and categories.
-- **Phase 6:** History, spend reports, CSV export.
-- **Phase 7:** Kirana pilot and fixes.
-- **Phase 8:** Pharmacy.
-- **Phase 9:** Hardware.
-- **Phase 10:** Security review, deployment, demo, README.
+- **Phase 2 (Remaining):** Collect 15–50 real masked kirana bills and retry `gemini-3.8-flash` once available.
+- **Phase 3:** Approved with 6 refinements (composite FKs `(shop_id, bill_id)`, MOCK ONLY extraction in Phase 3, `pending_file_deletions` + stuck-job sweeper + halfway-upload cleanup, `uploaded`/`processing` state-machine guard, 10 MB / 5 pages / pixel cap / encrypted-broken PDF rejection / upload rate limit, `pdfjs-dist` Apache-2.0 + `@napi-rs/canvas` MIT, pinned `rustfs/rustfs:1.0.0-alpha.89`).
+  - **Step 3(a) complete (committed):** Applied `004_bills_files_jobs.sql` to dev DB as well. Added account-deletion test with active supplier link + duplicate-bill link.
+  - **Step 3(b) complete (committed):** Production S3 credential validation, `file-validation.ts`, `POST /v1/bills`, `GET /v1/bills`, `GET /v1/bills/:id`, `DELETE /v1/bills/:id` (owner-only).
+  - **Step 3(c) complete (under review):** Migration `005_sweeper_orphan_and_stuck_jobs.sql` (applied to dev DB), `POST /v1/bills/:id/retry`, `apps/worker` (`loadWorkerConfig` refusing mock mode in `NODE_ENV=production`, `processExtractBillJob` with MOCK ONLY extraction clearly marked `isMock: true` / `mock-phase3`, duplicate extraction reuse, idempotent retries, `needs_review`/`approved` protection, mid-job deletion guard, `enqueueExtractBillIdempotent` + `recoverStuckBills`, `FileSweeper` deleting `pending_file_deletions` + grace-windowed orphan check), and `worker-sweeper.test.ts`.
+- **Phase 4 Plan (React + Vite + React Router + Tailwind, TypeScript):**
+  - **Checks (server-side, exact decimal math):** Line amounts, bill total (within ₹1), CGST/SGST/IGST, GSTIN format, future date, pharmacy expiry. State line tolerances. Decide tax-inclusive or exclusive from totals; free quantity adds no amount. Missing values show `"Cannot check"`. Unusual GSTIN state code is a warning. Never label a bill genuine or fake.
+  - **Duplicates:** Identical file warns, default Cancel. Similar bill details: warning only.
+  - **Files:** PDF to PNG (max 5 pages), auto-rotate, resize to 2048 px. Record every derived image in DB, delete with bill/account, protect from orphan sweep.
+  - **Review:** Edit/approve only `needs_review` bills. Recompute checks server-side, confirm before approving with failures, block overwriting newer edits. Record `corrections`; editing supplier name/GSTIN links or creates a supplier. Block mock approval in production using `extraction_runs`. New numbered migrations with RLS + cross-shop tests.
+  - **Web (`apps/web`):** React + Vite + React Router + Tailwind (TypeScript). Screens: login, signup, change password, bills list, upload, review. Mobile-first, green accent, amber warnings, Noto Sans, icon + text. Vite dev server on port `3000` proxying `/v1` to API; cookies + CSRF preserved; access token in memory, single-flight refresh across tabs (with fallback when `navigator.locks` is unavailable); `trust proxy` on API so rate limits use client IP. Production serves `apps/web/dist` on the same origin (Express static + SPA fallback or reverse proxy).
+  - **Build order:** `4(a)` web scaffold, auth, bills list, upload → `4(b)` checks, PDF/image processing, migrations → `4(c)` edit, approve, review screen.
+- **Web Phase Note:** Web client must serialize refresh requests so only one refresh runs at a time, including across browser tabs (e.g., via `navigator.locks` / `BroadcastChannel`). Also decide between a same-origin proxy (Next.js BFF/rewrites) and CORS with `credentials: true` restricted to `CORS_ORIGIN` (no CORS middleware is mounted yet).
+- **Phases 4–10:** Review/checks, product matching, reports, pilots, deploy.
 
 ## Decisions
 - **Product Name:** Always `Pramaan`.
@@ -41,7 +38,7 @@
 - **Money & Tax:** `bills` stores `taxable, cgst, sgst, igst, other, round_off, total` as `NUMERIC` columns (never JS floating point). `line_items` stores both `tax_rate` and `tax_amount` (`null` if not printed, and code-calculated values are marked).
 - **Vision Model:** Kept open until Phase 2 evaluation compares low-cost vs stronger models on accuracy, cost, speed, and data terms.
 - **Repository Structure:** Single monorepo with `apps/web`, `apps/api`, `apps/worker`, `packages/shared`, `eval`, and `docs`.
-- **Tech Stack:** Next.js + TypeScript + Tailwind (Web); Node.js + Express 5 + Zod (API); PostgreSQL + `pg_trgm` + Row-Level Security (Database); BullMQ + Redis (Jobs); `sharp` + S3-compatible private storage (Images); vision model behind a provider interface (AI); Vitest + Playwright + Docker + GitHub Actions (Quality).
+- **Tech Stack:** React + Vite + React Router + TypeScript + Tailwind (Web); Node.js + Express 5 + Zod (API); PostgreSQL + `pg_trgm` + Row-Level Security (Database); BullMQ + Redis (Jobs); `sharp` + S3-compatible private storage (Images); vision model behind a provider interface (AI); Vitest + Playwright + Docker + GitHub Actions (Quality).
 
 ## Known Problems / Notes
 - **Managed Hosting Note:** `pramaan_auth_definer` uses `NOLOGIN BYPASSRLS`, which works in self-hosted/Docker PostgreSQL. Managed hosts (Supabase, Neon, RDS, Render) often restrict `BYPASSRLS` or `CREATEROLE`; we will adapt role ownership to the managed host's non-superuser owner role during Phase 10 deployment if needed.
