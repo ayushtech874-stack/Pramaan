@@ -1,0 +1,56 @@
+{
+  "supplier": {
+    "name": "Deccan Wholesale Co",
+    "gstin": "27AAACD3456N1Z1"
+  },
+  "bill": {
+    "number": "SYN-15",
+    "date": "2026-11-22"
+  },
+  "items": [
+    {
+      "raw_name": "AMUL TAAZA 500ML",
+      "quantity": "10",
+      "free_quantity": "1",
+      "unit": "pkt",
+      "rate": "28.00",
+      "discount": null,
+      "tax_rate": "0.00",
+      "tax_amount": null,
+      "amount": "340.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "Tata Salt 1kg",
+      "quantity": "5",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "25.00",
+      "discount": null,
+      "tax_rate": "0.00",
+      "tax_amount": null,
+      "amount": "125.00",
+      "batch": null,
+      "expiry": null
+    }
+  ],
+  "totals": {
+    "taxable": "405.00",
+    "cgst": "0.00",
+    "sgst": "0.00",
+    "igst": null,
+    "other": null,
+    "round_off": "0.00",
+    "total": "405.00"
+  },
+  "meta": {
+    "bill_id": "syn-kirana-015",
+    "supplier_key": "syn-deccan-test",
+    "split": "test",
+    "source": "synthetic",
+    "style": "handwriting-style",
+    "quality": "rotated",
+    "pages": 1
+  }
+}

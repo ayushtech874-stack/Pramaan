@@ -45,31 +45,31 @@
 ## Phase 4: Consistency Checks, Duplicates & Review Screen
 - [x] **Step 4(a)**: React + Vite + React Router + Tailwind web scaffold (TypeScript, port `3000` proxying `/v1` to API, `TRUST_PROXY=0` default + `TRUST_PROXY=1` per-client-IP rate-limit tests), single-flight cross-tab auth (with `navigator.locks` fallback), login, signup, change password, bills list, upload (duplicate `409` default Cancel + blur warning), production build (**67/67 Vitest tests passing**)
 - [x] **Step 4(b)**: Server-side exact decimal consistency checks (`Cannot check` on missing values, tax-inclusive/exclusive from totals, line tolerances ±₹0.50, free qty excluded, unusual GSTIN state code warning), PDF-to-PNG + 2048px resize, derived page DB tracking (`006_derived_pages_and_corrections.sql`) + orphan sweep protection, bill & account deletion tests (**73/73 total Vitest tests passing**)
-- [ ] **Step 4(c)**: `PATCH /v1/bills/:id` & `POST /v1/bills/:id/approve` (only `needs_review`, optimistic concurrency, supplier link/create, `corrections` log, confirm on check failures, production mock block via `extraction_runs`), similar-bill warning, mobile-first Review UI
+- [x] **Step 4(c)**: `PATCH /v1/bills/:id` & `POST /v1/bills/:id/approve` (only `needs_review`, optimistic concurrency, supplier link/create, `corrections` log, confirm on check failures, production mock block via `extraction_runs`), similar-bill warning, mobile-first Review UI (**82/82 total Vitest tests passing**)
 - [ ] **[Your Task]** Answer Phase 4 journal questions
 
 ---
 
 ## Phase 5: Product Matching & Categories
-- [ ] Text & unit normalisation (`500 g = 0.5 kg`)
-- [ ] Exact supplier+shop alias match, `pg_trgm` similarity with pack-size check, single batched AI fallback
-- [ ] Box-to-piece user-confirmed conversions
-- [ ] `GET/POST/PATCH /v1/categories`, `/v1/products`, and confirmed alias reuse tests
+- [x] **Step 5(a)**: Phase 4 follow-ups (numeric `corrections` comparison, stable `line_items.id` + clear `product_id` on `raw_name` change) + Migration `007` (`pg_trgm`, `categories`, `brands`, `products`, `product_aliases`, default sector categories, RLS & isolation tests) (**86/86 total Vitest tests passing**)
+- [x] **Step 5(b)**: Unicode-aware text & unit normalisation (`g`, `ml`, `pcs`, `m`, `bag`, `dozen`), `base_quantity` with `free_quantity` (count multiplies pack; weight/vol is total), exact-alias auto-match (including loose goods with same supplier & unit type) + `pg_trgm` suggestion-only, hard negative tests (`1.5L` vs `15L` vs `1L`), mock-only batch suggester (disabled in production), `/v1/categories`, `/v1/brands`, `/v1/products`, alias replace/delete, matching on `approved` bills (**93/93 total Vitest tests passing**)
+- [x] **Step 5(c)**: Review screen product-match confirmation UI (`"Uncategorised"` default, mock label, works on `needs_review` & `approved`, id-only row matching + `"Save first to match"`, unsaved-edits guard, `base_quantity` + `base_unit` display) + Products/Categories/Aliases/Box-to-piece screen (`/products`) + `matching.ts` skip-already-matched & `units.ts` loose `dozen`/`pcs` fixes (**97/97 total Vitest tests passing**)
+- [ ] **[Your Task]** Collect real kirana item names (no personal details) to tune suggestion thresholds (untested until collected)
 - [ ] **[Your Task]** Answer Phase 5 journal questions
 
 ---
 
 ## Phase 6: History, Spend Reports & CSV Export
-- [ ] `GET /v1/bills` search, date, and supplier filters + original image link
-- [ ] `GET /v1/reports/spend` monthly drill-down (Category → Brand → Product, tax/adjustments separate, totals reconcile)
-- [ ] `GET /v1/exports/bills.csv` matching filtered view
+- [x] **Step 6(a)**: Paginated `GET /v1/bills` (search, date, supplier, undated filters + `original_image_url`), owner-only `GET /v1/reports/spend` (exact decimal reconciliation with `"Unexplained difference"` > ₹1 flag, `tax_amount` -> `tax_rate` -> proportional inclusive split, `"Uncategorised"`, month-over-month, undated/missing-total/duplicate warnings, prod mock exclusion), owner-only `GET /v1/exports/bills.csv` (all filtered rows, `is_mock`, UTF-8 BOM, text-only formula guard) + tests (**100/100 total Vitest tests passing**)
+- [x] **Step 6(b)**: Web History filters + authenticated CSV export button + mobile-first `/spend` drill-down screen (reconciliation, `"Unexplained difference"` bill links, undated/missing-total/duplicate/mock warnings, hidden from `staff` in UI) + `sanitizeCsvText` leading tab/CR fix (**100/100 total Vitest tests passing**)
 - [ ] **[Your Task]** Answer Phase 6 journal questions
 
 ---
 
-## Phase 7: Kirana Pilot & Fixes
-- [ ] **[Your Task]** Run pilot with at least one kirana shop (with consent) and collect feedback
-- [ ] Fix pilot bugs and measure against v1 targets (header ≥90%, line items ≥80%, review <2m, repeat match ≥80%)
+## Phase 7: Synthetic Demo (Real-Bill Pilot Deferred)
+- [x] **Step 7(a)**: Keep `001`–`010` unchanged; generate 30 new harder synthetic bills (`011`–`040` across 5+ suppliers, 3 months, Hindi, blur, rotation, `"handwriting-style"`, deliberate errors) + committed SHA-256 `synthetic-allowlist.json` + overlap & hash-match tests (no API calls) (**102/102 total Vitest tests passing**)
+- [ ] **Step 7(b)**: Connect Gemini free tier to worker **strictly** for SHA-256 allowlisted synthetic files (impossible in `NODE_ENV=production`; every file of bill allowlisted; pages from verified bytes; failed call/parse -> `failed` with no mock fallback; no auto-retry on `429`; daily cap + result reuse; never log key) + tests
+- [ ] **[Pending — Real-Bill Pilot]** Run pilot with at least one kirana shop (with consent) when a local/private model or paid tier is chosen
 - [ ] **[Your Task]** Answer Phase 7 journal questions
 
 ---

@@ -59,6 +59,8 @@ describe("Phase 1(d): Members, Account Deletion & Migration 002 Lock", () => {
       "004_bills_files_jobs.sql",
       "005_sweeper_orphan_and_stuck_jobs.sql",
       "006_derived_pages_and_corrections.sql",
+      "007_products_categories_aliases.sql",
+      "008_atomic_signup_categories.sql",
     ]);
 
     appPool = createAppPool(TEST_APP_URL);

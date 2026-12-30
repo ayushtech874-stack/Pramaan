@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +7,10 @@ import { GroundTruthBillSchema, type GroundTruthBill } from "@pramaan/shared";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SYNTHETIC_DIR = path.resolve(__dirname, "../synthetic");
+const ALLOWLIST_PATH = path.resolve(
+  __dirname,
+  "../../packages/shared/src/synthetic-allowlist.json"
+);
 
 export interface BillSpec {
   bill: GroundTruthBill;
@@ -13,6 +18,7 @@ export interface BillSpec {
   displayDate: string;
   blurSigma?: number;
   rotateDeg?: number;
+  fontFamily?: string;
 }
 
 export interface TextBox {
@@ -93,7 +99,8 @@ export function renderBillSvg(spec: BillSpec): {
     const rowH = 58; // 2-line thermal item: name on line 1, qty x rate / tax / amount on line 2
     const footerH = 85 + totalsLines.length * 26 + 75;
     const height = headerH + bill.items.length * rowH + footerH;
-    const font = "'Nirmala UI', 'Noto Sans Devanagari', Consolas, monospace";
+    const font =
+      spec.fontFamily ?? "'Nirmala UI', 'Noto Sans Devanagari', Consolas, monospace";
 
     const parts: string[] = [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" style="font-family: ${font};">`,
@@ -164,7 +171,8 @@ export function renderBillSvg(spec: BillSpec): {
     const rowH = 44;
     const footerH = 70 + totalsLines.length * 26 + 85;
     const height = headerH + bill.items.length * rowH + footerH;
-    const font = "'Nirmala UI', 'Noto Sans Devanagari', Georgia, serif";
+    const font =
+      spec.fontFamily ?? "'Nirmala UI', 'Noto Sans Devanagari', Georgia, serif";
 
     const parts: string[] = [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" style="font-family: ${font};">`,
@@ -246,7 +254,8 @@ export function renderBillSvg(spec: BillSpec): {
   const rowH = 42;
   const footerH = 70 + totalsLines.length * 26 + 85;
   const height = headerH + bill.items.length * rowH + footerH;
-  const font = "'Nirmala UI', 'Noto Sans Devanagari', Arial, sans-serif";
+  const font =
+    spec.fontFamily ?? "'Nirmala UI', 'Noto Sans Devanagari', Arial, sans-serif";
 
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" style="font-family: ${font};">`,
@@ -493,10 +502,230 @@ export const SYNTHETIC_SPECS: BillSpec[] = [
   },
 ];
 
+export const PLANTED_BILL_ERRORS: Record<
+  string,
+  { code: string; status: "fail" | "warning" | "cannot_check"; description: string }
+> = {
+  "syn-kirana-015": {
+    code: "LINE_AMOUNT",
+    status: "fail",
+    description: "Line 0 amount printed as 340.00 instead of 280.00 (qty 10 x rate 28.00)",
+  },
+  "syn-kirana-022": {
+    code: "BILL_TOTAL",
+    status: "fail",
+    description: "Grand total printed Rs 5.00 higher than taxable + tax",
+  },
+  "syn-kirana-028": {
+    code: "TAX_SPLIT",
+    status: "fail",
+    description: "SGST Rs 1.00 higher than CGST",
+  },
+  "syn-kirana-033": {
+    code: "GSTIN_FORMAT",
+    status: "warning",
+    description: "Unusual GSTIN state code 99",
+  },
+  "syn-kirana-036": {
+    code: "BILL_DATE",
+    status: "cannot_check",
+    description: "Missing bill date (N/A) and missing taxable amount",
+  },
+};
+
+function buildExtendedSyntheticSpecs(): BillSpec[] {
+  const suppliers = [
+    { key: "syn-mahalaxmi", name: "Mahalaxmi Provision Mart", gstin: "27AABCM1234R1Z5", split: "dev" as const, layout: "gst-table" as const },
+    { key: "syn-bharat-traders", name: "Bharat Kirana & Oil", gstin: "27AAACB5678Q1Z2", split: "dev" as const, layout: "wholesale" as const },
+    { key: "syn-shanti-hindi", name: "शांति किराना भंडार", gstin: null, split: "dev" as const, layout: "thermal" as const },
+    { key: "syn-kaveri-dairy", name: "Kaveri Dairy & Foods", gstin: "29AAACK9012M1Z8", split: "dev" as const, layout: "gst-table" as const },
+    { key: "syn-deccan-test", name: "Deccan Wholesale Co", gstin: "27AAACD3456N1Z1", split: "test" as const, layout: "wholesale" as const },
+    { key: "syn-ganesh-hindi-test", name: "गणेश जनरल स्टोर्स", gstin: null, split: "test" as const, layout: "thermal" as const },
+  ];
+
+  const months = [
+    { ym: "2026-10", disp: (d: string) => `${d}/10/2026` },
+    { ym: "2026-11", disp: (d: string) => `${d}-Nov-26` },
+    { ym: "2026-12", disp: (d: string) => `${d} Dec 2026` },
+  ];
+
+  // Product pools with spelling variants of repeated products across bills
+  const englishPool: Array<Array<GroundTruthBill["items"][number]>> = [
+    [
+      { raw_name: "AMUL TAAZA 500ML", quantity: "10", free_quantity: "1", unit: "pkt", rate: "28.00", discount: null, tax_rate: "0.00", tax_amount: null, amount: "280.00", batch: null, expiry: null },
+      { raw_name: "Amul Taza 500 ml", quantity: "10", free_quantity: null, unit: "pcs", rate: "28.00", discount: null, tax_rate: "0.00", tax_amount: null, amount: "280.00", batch: null, expiry: null },
+      { raw_name: "Amul Taaza Toned 500ml", quantity: "10", free_quantity: null, unit: "pkt", rate: "28.00", discount: null, tax_rate: "0.00", tax_amount: null, amount: "280.00", batch: null, expiry: null },
+    ],
+    [
+      { raw_name: "Tata Salt 1kg", quantity: "5", free_quantity: null, unit: "pkt", rate: "25.00", discount: null, tax_rate: "0.00", tax_amount: null, amount: "125.00", batch: null, expiry: null },
+      { raw_name: "TATA SALT 1 KG", quantity: "4", free_quantity: null, unit: "bag", rate: "25.00", discount: null, tax_rate: "0.00", tax_amount: null, amount: "100.00", batch: null, expiry: null },
+      { raw_name: "Tata Iodised Salt 1kg", quantity: "6", free_quantity: null, unit: "pkt", rate: "25.00", discount: null, tax_rate: "0.00", tax_amount: null, amount: "150.00", batch: null, expiry: null },
+    ],
+    [
+      { raw_name: "Fortune Oil 1L", quantity: "4", free_quantity: null, unit: "btl", rate: "145.00", discount: null, tax_rate: "5.00", tax_amount: null, amount: "580.00", batch: null, expiry: null },
+      { raw_name: "FORTUNE SOYA OIL 1 LTR", quantity: "2", free_quantity: null, unit: "pcs", rate: "145.00", discount: null, tax_rate: "5.00", tax_amount: null, amount: "290.00", batch: null, expiry: null },
+    ],
+    [
+      { raw_name: "Parle-G 100g", quantity: "12", free_quantity: null, unit: "pkt", rate: "10.00", discount: null, tax_rate: "18.00", tax_amount: null, amount: "120.00", batch: null, expiry: null },
+      { raw_name: "PARLE G BISCUIT 100G", quantity: "10", free_quantity: null, unit: "pkt", rate: "10.00", discount: null, tax_rate: "18.00", tax_amount: null, amount: "100.00", batch: null, expiry: null },
+    ],
+    [
+      { raw_name: "Maggi 2-Min 70g", quantity: "10", free_quantity: null, unit: "pkt", rate: "14.00", discount: null, tax_rate: "12.00", tax_amount: null, amount: "140.00", batch: null, expiry: null },
+      { raw_name: "MAGGI NOODLES 70G", quantity: "5", free_quantity: null, unit: "pcs", rate: "14.00", discount: null, tax_rate: "12.00", tax_amount: null, amount: "70.00", batch: null, expiry: null },
+    ],
+    [
+      { raw_name: "Surf Excel 1kg", quantity: "2", free_quantity: null, unit: "pkt", rate: "130.00", discount: null, tax_rate: "18.00", tax_amount: null, amount: "260.00", batch: null, expiry: null },
+      { raw_name: "SURF EXCEL EASY WASH 1KG", quantity: "3", free_quantity: null, unit: "bag", rate: "130.00", discount: null, tax_rate: "18.00", tax_amount: null, amount: "390.00", batch: null, expiry: null },
+    ],
+  ];
+
+  const hindiPool: Array<Array<GroundTruthBill["items"][number]>> = [
+    [
+      { raw_name: "आशीर्वाद आटा 5 किलो", quantity: "2", free_quantity: null, unit: "bag", rate: "260.00", discount: null, tax_rate: "5.00", tax_amount: null, amount: "520.00", batch: null, expiry: null },
+      { raw_name: "आशीर्वाद गेहूं आटा 5 किलो", quantity: "3", free_quantity: null, unit: "bag", rate: "260.00", discount: null, tax_rate: "5.00", tax_amount: null, amount: "780.00", batch: null, expiry: null },
+    ],
+    [
+      { raw_name: "ताज़ा दूध 500 मिली", quantity: "8", free_quantity: null, unit: "pkt", rate: "27.00", discount: null, tax_rate: "0.00", tax_amount: null, amount: "216.00", batch: null, expiry: null },
+      { raw_name: "अमूल ताज़ा दूध 500 मिली", quantity: "6", free_quantity: null, unit: "pkt", rate: "27.00", discount: null, tax_rate: "0.00", tax_amount: null, amount: "162.00", batch: null, expiry: null },
+    ],
+    [
+      { raw_name: "बासमती चावल 5kg", quantity: "2", free_quantity: null, unit: "bag", rate: "480.00", discount: null, tax_rate: "5.00", tax_amount: null, amount: "960.00", batch: null, expiry: null },
+      { raw_name: "बासमती राइस 5 किलो", quantity: "1", free_quantity: null, unit: "bag", rate: "480.00", discount: null, tax_rate: "5.00", tax_amount: null, amount: "480.00", batch: null, expiry: null },
+    ],
+    [
+      { raw_name: "सरसों तेल 1 लीटर", quantity: "4", free_quantity: null, unit: "btl", rate: "160.00", discount: null, tax_rate: "5.00", tax_amount: null, amount: "640.00", batch: null, expiry: null },
+      { raw_name: "कच्ची घानी सरसों तेल 1L", quantity: "3", free_quantity: null, unit: "btl", rate: "160.00", discount: null, tax_rate: "5.00", tax_amount: null, amount: "480.00", batch: null, expiry: null },
+    ],
+    [
+      { raw_name: "टाटा नमक 1 किलो", quantity: "10", free_quantity: null, unit: "pkt", rate: "25.00", discount: null, tax_rate: "0.00", tax_amount: null, amount: "250.00", batch: null, expiry: null },
+      { raw_name: "टाटा आयोडीन नमक 1kg", quantity: "8", free_quantity: null, unit: "pkt", rate: "25.00", discount: null, tax_rate: "0.00", tax_amount: null, amount: "200.00", batch: null, expiry: null },
+    ],
+    [
+      { raw_name: "हल्दी पाउडर 200 ग्राम", quantity: "5", free_quantity: null, unit: "pkt", rate: "60.00", discount: null, tax_rate: "5.00", tax_amount: null, amount: "300.00", batch: null, expiry: null },
+      { raw_name: "एवरेस्ट हल्दी पाउडर 200g", quantity: "4", free_quantity: null, unit: "pkt", rate: "60.00", discount: null, tax_rate: "5.00", tax_amount: null, amount: "240.00", batch: null, expiry: null },
+    ],
+  ];
+
+  const specs: BillSpec[] = [];
+  for (let idx = 11; idx <= 40; idx++) {
+    const sup = suppliers[(idx - 11) % suppliers.length];
+    const m = months[(idx - 11) % months.length];
+    const day = String(((idx * 3) % 25) + 2).padStart(2, "0");
+    const isHindiSup = sup.key.includes("hindi");
+    const pool = isHindiSup ? hindiPool : englishPool;
+
+    // 2 to 6 items per bill, rotating spelling variants across bills
+    const itemCount = idx === 20 || idx === 30 || idx === 35 ? 2 : 2 + (idx % 5);
+    const items: GroundTruthBill["items"] = [];
+    if (idx === 20 || idx === 30 || idx === 35) {
+      // Explicit mixed 5% + 18% items
+      items.push({ ...englishPool[2][1] }); // Fortune Soya Oil 290.00 @ 5%
+      items.push({ ...englishPool[3][0] }); // Parle-G 120.00 @ 18%
+    } else if (idx === 36) {
+      // Two 0% items -> 0.00 tax
+      items.push({ ...englishPool[0][0] });
+      items.push({ ...englishPool[1][0] });
+    } else {
+      const supRound = Math.floor((idx - 11) / suppliers.length);
+      for (let k = 0; k < itemCount; k++) {
+        const variants = pool[(supRound + k) % pool.length];
+        const chosen = variants[supRound % variants.length];
+        items.push({ ...chosen });
+      }
+    }
+
+    // Calculate taxable, CGST/SGST, round_off, and total from EACH line's tax_rate
+    const sumPaise = items.reduce(
+      (acc, it) => acc + Math.round(Number(it.amount) * 100),
+      0
+    );
+    const totalTaxPaise = items.reduce((acc, it) => {
+      const rate = Number(it.tax_rate ?? "0");
+      return acc + Math.round((Number(it.amount) * 100 * rate) / 100);
+    }, 0);
+    let cgstPaise = Math.floor(totalTaxPaise / 2);
+    let sgstPaise = cgstPaise;
+    const roundOffPaise = totalTaxPaise - cgstPaise - sgstPaise;
+    let totalPaise = sumPaise + cgstPaise + sgstPaise + roundOffPaise;
+
+    let billDate: string | null = `${m.ym}-${day}`;
+    let displayDate = m.disp(day);
+    let taxableStr: string | null = (sumPaise / 100).toFixed(2);
+    let gstin = sup.gstin;
+
+    // Deliberate bill errors (listed in PLANTED_BILL_ERRORS)
+    if (idx === 15) {
+      // Line 0 amount printed 340.00 instead of 280.00 (taxable/total remain based on 280.00)
+      items[0].amount = "340.00";
+    } else if (idx === 22) {
+      // Total mismatch (+5.00 unexplained difference)
+      totalPaise += 500;
+    } else if (idx === 28) {
+      // CGST != SGST
+      sgstPaise += 100;
+      totalPaise = sumPaise + cgstPaise + sgstPaise + roundOffPaise;
+    } else if (idx === 33) {
+      // Unusual GSTIN state code 99
+      gstin = "99AABCM1234R1Z5";
+    } else if (idx === 36) {
+      // Missing date and missing taxable
+      billDate = null;
+      displayDate = "N/A";
+      taxableStr = null;
+    }
+
+    // Never call Hindi handwriting-style unless its font really changes
+    const isHandwritingStyle = !isHindiSup && idx % 5 === 0;
+    const isBlurred = idx % 4 === 0;
+    const isRotated = !isBlurred && idx % 3 === 0;
+
+    specs.push({
+      layout: sup.layout,
+      displayDate,
+      blurSigma: isBlurred ? 1.05 : undefined,
+      rotateDeg: isRotated ? (idx % 2 === 0 ? 2.2 : -2.2) : undefined,
+      fontFamily: isHandwritingStyle
+        ? "'Segoe Script', 'Comic Sans MS', cursive"
+        : undefined,
+      bill: {
+        meta: {
+          bill_id: `syn-kirana-${String(idx).padStart(3, "0")}`,
+          supplier_key: sup.key,
+          split: sup.split,
+          source: "synthetic",
+          style: isHandwritingStyle ? "handwriting-style" : "printed",
+          quality: isBlurred ? "blurred" : isRotated ? "rotated" : "clean",
+          pages: 1,
+        },
+        supplier: { name: sup.name, gstin },
+        bill: { number: `SYN-${idx}`, date: billDate },
+        items,
+        totals: {
+          taxable: taxableStr,
+          cgst: (cgstPaise / 100).toFixed(2),
+          sgst: (sgstPaise / 100).toFixed(2),
+          igst: null,
+          other: null,
+          round_off: (roundOffPaise / 100).toFixed(2),
+          total: (totalPaise / 100).toFixed(2),
+        },
+      },
+    });
+  }
+  return specs;
+}
+
+export const EXTENDED_SYNTHETIC_SPECS: BillSpec[] = buildExtendedSyntheticSpecs();
+export const ALL_SYNTHETIC_SPECS: BillSpec[] = [
+  ...SYNTHETIC_SPECS,
+  ...EXTENDED_SYNTHETIC_SPECS,
+];
+
 export async function generateSyntheticBills(): Promise<void> {
   await fs.mkdir(SYNTHETIC_DIR, { recursive: true });
 
-  for (const spec of SYNTHETIC_SPECS) {
+  // Keep original 001..010 untouched on disk; generate 011..040
+  for (const spec of EXTENDED_SYNTHETIC_SPECS) {
     const errors = validateSvgLayout(spec);
     if (errors.length > 0) {
       throw new Error(`Synthetic layout error:\n${errors.join("\n")}`);
@@ -523,6 +752,20 @@ export async function generateSyntheticBills(): Promise<void> {
       "utf8"
     );
   }
+
+  // Build committed SHA-256 allowlist across all 40 committed synthetic PNGs
+  const allowlist: Record<string, string> = {};
+  for (const spec of ALL_SYNTHETIC_SPECS) {
+    const id = spec.bill.meta.bill_id;
+    const buf = await fs.readFile(path.join(SYNTHETIC_DIR, `${id}.png`));
+    const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+    allowlist[sha256] = id;
+  }
+  await fs.writeFile(
+    ALLOWLIST_PATH,
+    `${JSON.stringify(allowlist, null, 2)}\n`,
+    "utf8"
+  );
 }
 
 const isDirectRun =

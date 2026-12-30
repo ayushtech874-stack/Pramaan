@@ -76,8 +76,8 @@ async function renderPdfToPngs(pdfBytes: Buffer, maxPages: number): Promise<Buff
       const page = await doc.getPage(p);
       const baseViewport = page.getViewport({ scale: 1 });
       const longest = Math.max(baseViewport.width, baseViewport.height, 1);
-      const scale = Math.min(2.0, MAX_RENDERED_DIMENSION / longest);
-      const viewport = page.getViewport({ scale: Math.max(scale, 0.5) });
+      const scale = Math.max(0.01, Math.min(2.0, MAX_RENDERED_DIMENSION / longest));
+      const viewport = page.getViewport({ scale });
 
       const pair = canvasFactory.create(viewport.width, viewport.height);
       await page.render({

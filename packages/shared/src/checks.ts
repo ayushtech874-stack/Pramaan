@@ -29,10 +29,11 @@ export interface BillCheckLineInput {
 }
 
 export interface BillCheckInput {
-  sector?: "kirana" | "pharmacy" | "hardware";
+  sector?: "kirana" | "pharmacy" | "hardware" | "other";
   supplierGstin?: string | null;
   billDate?: string | null;
   todayDate?: string;
+  now?: Date;
   taxable?: string | number | null;
   cgst?: string | number | null;
   sgst?: string | number | null;
@@ -43,7 +44,7 @@ export interface BillCheckInput {
   lineItems: BillCheckLineInput[];
 }
 
-export type TaxMode = "inclusive" | "exclusive";
+export type TaxMode = "inclusive" | "exclusive" | "ambiguous" | "neither";
 
 export interface BillChecksSummary {
   taxMode: TaxMode;
@@ -57,11 +58,24 @@ const SCALE_FACTOR = 10_000n;
 const HUNDRED_FACTOR = 1_000_000n;
 
 /** Stated tolerances (at scale 4 = 10,000 units per ₹1) */
-export const LINE_TOLERANCE_SCALED = 5_000n; // ₹0.50 per line
+export const LINE_PASS_TOLERANCE_SCALED = 500n; // ₹0.05 pass
+export const LINE_WARN_TOLERANCE_SCALED = 5_000n; // ₹0.50 warning; > ₹0.50 fail
 export const BILL_TOTAL_TOLERANCE_SCALED = 10_000n; // ₹1.00 per bill
 export const TAX_SPLIT_TOLERANCE_SCALED = 200n; // ₹0.02 CGST/SGST rounding
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+/**
+ * Returns today's date (`YYYY-MM-DD`) in `Asia/Kolkata` (IST).
+ */
+export function getTodayKolkataIso(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
 
 /**
  * Parses a decimal string or number into a BigInt scaled by 10^4 (zero float math).
@@ -108,12 +122,11 @@ function formatRupees(scaled: bigint): string {
 }
 
 /**
- * Infers whether line prices are tax-inclusive or tax-exclusive from bill totals.
+ * Infers whether line prices are tax-inclusive, tax-exclusive, ambiguous, or neither
+ * from bill totals and complete line amounts.
  */
 export function detectTaxMode(input: BillCheckInput): TaxMode {
   const total = parseDecimalScaled(input.total);
-  if (total === null) return "exclusive";
-
   const taxable = parseDecimalScaled(input.taxable);
   const cgst = parseDecimalScaled(input.cgst) ?? 0n;
   const sgst = parseDecimalScaled(input.sgst) ?? 0n;
@@ -122,45 +135,38 @@ export function detectTaxMode(input: BillCheckInput): TaxMode {
   const roundOff = parseDecimalScaled(input.roundOff) ?? 0n;
   const taxSum = cgst + sgst + igst;
 
-  let lineSum = 0n;
-  let hasLineAmounts = false;
-  for (const item of input.lineItems) {
-    const amt = parseDecimalScaled(item.amount);
-    if (amt !== null) {
-      lineSum += amt;
-      hasLineAmounts = true;
+  const lineAmounts = input.lineItems
+    .map((l) => parseDecimalScaled(l.amount))
+    .filter((v): v is bigint => v !== null);
+  const hasAllLineAmounts =
+    input.lineItems.length > 0 && lineAmounts.length === input.lineItems.length;
+
+  if (total === null || !hasAllLineAmounts) {
+    return taxSum === 0n ? "exclusive" : "ambiguous";
+  }
+
+  const lineSum = lineAmounts.reduce((acc, v) => acc + v, 0n);
+  const exclusiveFits =
+    absBig(lineSum + taxSum + other + roundOff - total) <=
+    BILL_TOTAL_TOLERANCE_SCALED;
+  const inclusiveFits =
+    absBig(lineSum + other + roundOff - total) <= BILL_TOTAL_TOLERANCE_SCALED;
+
+  if (taxSum === 0n) {
+    if (exclusiveFits) return "exclusive";
+    if (
+      taxable !== null &&
+      absBig(taxable + other + roundOff - total) <= BILL_TOTAL_TOLERANCE_SCALED
+    ) {
+      return "exclusive";
     }
-  }
-  if (!hasLineAmounts) return "exclusive";
-
-  const exclusiveTotal = (taxable ?? lineSum) + taxSum + other + roundOff;
-  const inclusiveTotal = lineSum + other + roundOff;
-
-  if (
-    taxSum > 0n &&
-    absBig(inclusiveTotal - total) <= BILL_TOTAL_TOLERANCE_SCALED &&
-    absBig(lineSum + taxSum + other + roundOff - total) >
-      BILL_TOTAL_TOLERANCE_SCALED
-  ) {
-    return "inclusive";
+    return "neither";
   }
 
-  if (
-    taxable !== null &&
-    absBig(lineSum - taxable) <= BILL_TOTAL_TOLERANCE_SCALED &&
-    absBig(exclusiveTotal - total) <= BILL_TOTAL_TOLERANCE_SCALED
-  ) {
-    return "exclusive";
-  }
-
-  if (
-    taxSum > 0n &&
-    absBig(inclusiveTotal - total) <= BILL_TOTAL_TOLERANCE_SCALED
-  ) {
-    return "inclusive";
-  }
-
-  return "exclusive";
+  if (exclusiveFits && !inclusiveFits) return "exclusive";
+  if (inclusiveFits && !exclusiveFits) return "inclusive";
+  if (exclusiveFits && inclusiveFits) return "ambiguous";
+  return "neither";
 }
 
 /**
@@ -195,25 +201,36 @@ export function runBillConsistencyChecks(
     }
 
     const base = mulScaled(qty, rate) - discount;
-    let matches = absBig(base - amount) <= LINE_TOLERANCE_SCALED;
+    let bestDiff = absBig(base - amount);
 
-    if (!matches && taxMode === "inclusive") {
+    if (taxMode === "inclusive" || taxMode === "ambiguous") {
       if (taxAmount !== null) {
-        matches = absBig(base + taxAmount - amount) <= LINE_TOLERANCE_SCALED;
+        const diffWithTax = absBig(base + taxAmount - amount);
+        if (diffWithTax < bestDiff) bestDiff = diffWithTax;
       } else if (taxRate !== null) {
         const withTax = base + (base * taxRate) / HUNDRED_FACTOR;
-        matches = absBig(withTax - amount) <= LINE_TOLERANCE_SCALED;
+        const diffWithTax = absBig(withTax - amount);
+        if (diffWithTax < bestDiff) bestDiff = diffWithTax;
       }
     }
 
-    if (matches) {
+    if (bestDiff <= LINE_PASS_TOLERANCE_SCALED) {
       checks.push({
         code: "LINE_AMOUNT",
         field: `lineItems[${item.rowIndex}].amount`,
         rowIndex: item.rowIndex,
         status: "pass",
         label: "Numbers agree",
-        message: `Row ${item.rowIndex + 1} (${item.rawName}) matches within ₹0.50.`,
+        message: `Row ${item.rowIndex + 1} (${item.rawName}) matches within ₹0.05.`,
+      });
+    } else if (bestDiff <= LINE_WARN_TOLERANCE_SCALED) {
+      checks.push({
+        code: "LINE_AMOUNT",
+        field: `lineItems[${item.rowIndex}].amount`,
+        rowIndex: item.rowIndex,
+        status: "warning",
+        label: "Small rounding difference",
+        message: `Row ${item.rowIndex + 1} (${item.rawName}) differs by ${formatRupees(bestDiff)} (within ₹0.50).`,
       });
     } else {
       checks.push({
@@ -227,7 +244,7 @@ export function runBillConsistencyChecks(
     }
   }
 
-  // 2. Bill total reconciliation (within ₹1.00)
+  // 2. Bill total & taxable reconciliation (within ₹1.00)
   const total = parseDecimalScaled(input.total);
   const taxable = parseDecimalScaled(input.taxable);
   const cgst = parseDecimalScaled(input.cgst);
@@ -241,38 +258,52 @@ export function runBillConsistencyChecks(
     .filter((v): v is bigint => v !== null);
   const hasAllLineAmounts =
     input.lineItems.length > 0 && lineAmounts.length === input.lineItems.length;
+  const lineSum = lineAmounts.reduce((acc, v) => acc + v, 0n);
 
-  if (total === null || (!hasAllLineAmounts && taxable === null)) {
+  if (total === null || !hasAllLineAmounts) {
     checks.push({
       code: "BILL_TOTAL",
       field: "totals.total",
       status: "cannot_check",
       label: "Cannot check",
-      message: "Total or line/taxable values are missing.",
+      message: "Total or one or more line amounts are missing.",
+    });
+  } else if (taxMode === "neither") {
+    checks.push({
+      code: "BILL_TOTAL",
+      field: "totals.total",
+      status: "fail",
+      label: "Check needed",
+      message: `Neither tax-included nor tax-added total matches printed total ${formatRupees(total)} within ₹1.00.`,
+    });
+  } else if (taxMode === "ambiguous") {
+    checks.push({
+      code: "BILL_TOTAL",
+      field: "totals.total",
+      status: "cannot_check",
+      label: "Cannot check",
+      message: "Both tax-included and tax-added totals fit.",
     });
   } else {
-    const lineSum = lineAmounts.reduce((acc, v) => acc + v, 0n);
-    const taxSum = (cgst ?? 0n) + (sgst ?? 0n) + (igst ?? 0n);
-    const expectedTotal =
-      taxMode === "inclusive"
-        ? lineSum + other + roundOff
-        : (hasAllLineAmounts ? lineSum : taxable!) + taxSum + other + roundOff;
+    checks.push({
+      code: "BILL_TOTAL",
+      field: "totals.total",
+      status: "pass",
+      label: "Numbers agree",
+      message: `Bill total (${taxMode} tax) agrees within ₹1.00.`,
+    });
 
-    if (absBig(expectedTotal - total) <= BILL_TOTAL_TOLERANCE_SCALED) {
+    if (
+      taxMode === "exclusive" &&
+      taxable !== null &&
+      absBig(lineSum - taxable) > BILL_TOTAL_TOLERANCE_SCALED
+    ) {
       checks.push({
         code: "BILL_TOTAL",
-        field: "totals.total",
-        status: "pass",
-        label: "Numbers agree",
-        message: `Bill total (${taxMode} tax) agrees within ₹1.00.`,
-      });
-    } else {
-      checks.push({
-        code: "BILL_TOTAL",
-        field: "totals.total",
+        field: "totals.taxable",
         status: "fail",
         label: "Check needed",
-        message: `Expected total ${formatRupees(expectedTotal)}, printed ${formatRupees(total)}.`,
+        message: `Taxable (${formatRupees(taxable)}) does not match sum of line amounts (${formatRupees(lineSum)}).`,
       });
     }
   }
@@ -293,6 +324,17 @@ export function runBillConsistencyChecks(
       status: "fail",
       label: "Check needed",
       message: "IGST appears alongside CGST/SGST on the same bill.",
+    });
+  } else if (
+    (cgst !== null && sgst === null) ||
+    (cgst === null && sgst !== null)
+  ) {
+    checks.push({
+      code: "TAX_SPLIT",
+      field: cgst === null ? "totals.cgst" : "totals.sgst",
+      status: "cannot_check",
+      label: "Cannot check",
+      message: "One of CGST or SGST is missing.",
     });
   } else if (
     cgst !== null &&
@@ -355,8 +397,8 @@ export function runBillConsistencyChecks(
     }
   }
 
-  // 5. Bill date & Pharmacy expiry checks
-  const today = input.todayDate ?? new Date().toISOString().slice(0, 10);
+  // 5. Bill date (Asia/Kolkata) & Pharmacy expiry checks
+  const today = input.todayDate ?? getTodayKolkataIso(input.now);
   if (!input.billDate) {
     checks.push({
       code: "BILL_DATE",

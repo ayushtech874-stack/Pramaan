@@ -3,17 +3,22 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { AuthProvider, useAuth } from "./components/AuthContext";
 import { BillsListPage } from "./pages/BillsListPage";
+import { BillReviewPage } from "./pages/BillReviewPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { LoginPage } from "./pages/LoginPage";
+import { ProductsPage } from "./pages/ProductsPage";
 import { SignupPage } from "./pages/SignupPage";
+import { SpendPage } from "./pages/SpendPage";
 import { UploadPage } from "./pages/UploadPage";
 
 function RequireAuth({
   children,
   allowMustChangePassword = false,
+  ownerOnly = false,
 }: {
   children: ReactNode;
   allowMustChangePassword?: boolean;
+  ownerOnly?: boolean;
 }) {
   const { user, loading } = useAuth();
   if (loading) {
@@ -24,6 +29,9 @@ function RequireAuth({
   }
   if (user.mustChangePassword && !allowMustChangePassword) {
     return <Navigate to="/change-password" replace />;
+  }
+  if (ownerOnly && user.role !== "owner") {
+    return <Navigate to="/" replace />;
   }
   return <>{children}</>;
 }
@@ -57,6 +65,30 @@ export function App() {
               element={
                 <RequireAuth>
                   <UploadPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/bills/:id"
+              element={
+                <RequireAuth>
+                  <BillReviewPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/products"
+              element={
+                <RequireAuth>
+                  <ProductsPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/spend"
+              element={
+                <RequireAuth ownerOnly>
+                  <SpendPage />
                 </RequireAuth>
               }
             />

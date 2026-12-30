@@ -1,0 +1,95 @@
+{
+  "supplier": {
+    "name": "Deccan Wholesale Co",
+    "gstin": "99AABCM1234R1Z5"
+  },
+  "bill": {
+    "number": "SYN-33",
+    "date": "2026-11-26"
+  },
+  "items": [
+    {
+      "raw_name": "PARLE G BISCUIT 100G",
+      "quantity": "10",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "10.00",
+      "discount": null,
+      "tax_rate": "18.00",
+      "tax_amount": null,
+      "amount": "100.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "MAGGI NOODLES 70G",
+      "quantity": "5",
+      "free_quantity": null,
+      "unit": "pcs",
+      "rate": "14.00",
+      "discount": null,
+      "tax_rate": "12.00",
+      "tax_amount": null,
+      "amount": "70.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "SURF EXCEL EASY WASH 1KG",
+      "quantity": "3",
+      "free_quantity": null,
+      "unit": "bag",
+      "rate": "130.00",
+      "discount": null,
+      "tax_rate": "18.00",
+      "tax_amount": null,
+      "amount": "390.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "AMUL TAAZA 500ML",
+      "quantity": "10",
+      "free_quantity": "1",
+      "unit": "pkt",
+      "rate": "28.00",
+      "discount": null,
+      "tax_rate": "0.00",
+      "tax_amount": null,
+      "amount": "280.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "Tata Salt 1kg",
+      "quantity": "5",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "25.00",
+      "discount": null,
+      "tax_rate": "0.00",
+      "tax_amount": null,
+      "amount": "125.00",
+      "batch": null,
+      "expiry": null
+    }
+  ],
+  "totals": {
+    "taxable": "965.00",
+    "cgst": "48.30",
+    "sgst": "48.30",
+    "igst": null,
+    "other": null,
+    "round_off": "0.00",
+    "total": "1061.60"
+  },
+  "meta": {
+    "bill_id": "syn-kirana-033",
+    "supplier_key": "syn-deccan-test",
+    "split": "test",
+    "source": "synthetic",
+    "style": "printed",
+    "quality": "rotated",
+    "pages": 1
+  }
+}

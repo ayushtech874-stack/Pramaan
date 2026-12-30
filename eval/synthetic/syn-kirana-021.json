@@ -1,0 +1,69 @@
+{
+  "supplier": {
+    "name": "Deccan Wholesale Co",
+    "gstin": "27AAACD3456N1Z1"
+  },
+  "bill": {
+    "number": "SYN-21",
+    "date": "2026-11-15"
+  },
+  "items": [
+    {
+      "raw_name": "TATA SALT 1 KG",
+      "quantity": "4",
+      "free_quantity": null,
+      "unit": "bag",
+      "rate": "25.00",
+      "discount": null,
+      "tax_rate": "0.00",
+      "tax_amount": null,
+      "amount": "100.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "FORTUNE SOYA OIL 1 LTR",
+      "quantity": "2",
+      "free_quantity": null,
+      "unit": "pcs",
+      "rate": "145.00",
+      "discount": null,
+      "tax_rate": "5.00",
+      "tax_amount": null,
+      "amount": "290.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "PARLE G BISCUIT 100G",
+      "quantity": "10",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "10.00",
+      "discount": null,
+      "tax_rate": "18.00",
+      "tax_amount": null,
+      "amount": "100.00",
+      "batch": null,
+      "expiry": null
+    }
+  ],
+  "totals": {
+    "taxable": "490.00",
+    "cgst": "16.25",
+    "sgst": "16.25",
+    "igst": null,
+    "other": null,
+    "round_off": "0.00",
+    "total": "522.50"
+  },
+  "meta": {
+    "bill_id": "syn-kirana-021",
+    "supplier_key": "syn-deccan-test",
+    "split": "test",
+    "source": "synthetic",
+    "style": "printed",
+    "quality": "rotated",
+    "pages": 1
+  }
+}

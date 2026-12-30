@@ -53,6 +53,30 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span aria-hidden="true">⬆️</span>
                 <span>Upload</span>
               </Link>
+              <Link
+                to="/products"
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ${
+                  location.pathname === "/products"
+                    ? "bg-green-900 text-white"
+                    : "bg-gray-100 text-gray-800 hover:bg-gray-200"
+                }`}
+              >
+                <span aria-hidden="true">📦</span>
+                <span>Products</span>
+              </Link>
+              {user.role === "owner" && (
+                <Link
+                  to="/spend"
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ${
+                    location.pathname === "/spend"
+                      ? "bg-green-900 text-white"
+                      : "bg-gray-100 text-gray-800 hover:bg-gray-200"
+                  }`}
+                >
+                  <span aria-hidden="true">📊</span>
+                  <span>Spend</span>
+                </Link>
+              )}
               <button
                 type="button"
                 onClick={handleLogout}

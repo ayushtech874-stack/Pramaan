@@ -1,0 +1,82 @@
+{
+  "supplier": {
+    "name": "Kaveri Dairy & Foods",
+    "gstin": "29AAACK9012M1Z8"
+  },
+  "bill": {
+    "number": "SYN-32",
+    "date": "2026-10-23"
+  },
+  "items": [
+    {
+      "raw_name": "PARLE G BISCUIT 100G",
+      "quantity": "10",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "10.00",
+      "discount": null,
+      "tax_rate": "18.00",
+      "tax_amount": null,
+      "amount": "100.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "MAGGI NOODLES 70G",
+      "quantity": "5",
+      "free_quantity": null,
+      "unit": "pcs",
+      "rate": "14.00",
+      "discount": null,
+      "tax_rate": "12.00",
+      "tax_amount": null,
+      "amount": "70.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "SURF EXCEL EASY WASH 1KG",
+      "quantity": "3",
+      "free_quantity": null,
+      "unit": "bag",
+      "rate": "130.00",
+      "discount": null,
+      "tax_rate": "18.00",
+      "tax_amount": null,
+      "amount": "390.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "AMUL TAAZA 500ML",
+      "quantity": "10",
+      "free_quantity": "1",
+      "unit": "pkt",
+      "rate": "28.00",
+      "discount": null,
+      "tax_rate": "0.00",
+      "tax_amount": null,
+      "amount": "280.00",
+      "batch": null,
+      "expiry": null
+    }
+  ],
+  "totals": {
+    "taxable": "840.00",
+    "cgst": "48.30",
+    "sgst": "48.30",
+    "igst": null,
+    "other": null,
+    "round_off": "0.00",
+    "total": "936.60"
+  },
+  "meta": {
+    "bill_id": "syn-kirana-032",
+    "supplier_key": "syn-kaveri-dairy",
+    "split": "dev",
+    "source": "synthetic",
+    "style": "printed",
+    "quality": "blurred",
+    "pages": 1
+  }
+}

@@ -13,6 +13,8 @@ import {
   type BillsRateLimitOptions,
 } from "./modules/bills/routes.js";
 import { createMembersRouter } from "./modules/members/routes.js";
+import { createCatalogueRouter } from "./modules/catalogue/routes.js";
+import { createReportsRouter } from "./modules/reports/routes.js";
 import type { StorageProvider } from "./storage/provider.js";
 
 export interface CreateAppOptions {
@@ -51,6 +53,8 @@ export function createApp(options: CreateAppOptions = {}) {
       "/v1/account",
       createAccountRouter(options.pool, options.config, options.authRateLimit)
     );
+    app.use("/v1", createCatalogueRouter({ pool: options.pool, config: options.config }));
+    app.use("/v1", createReportsRouter({ pool: options.pool, config: options.config }));
     if (options.storage && options.jobQueue) {
       app.use(
         "/v1/bills",

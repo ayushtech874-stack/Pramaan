@@ -1,0 +1,95 @@
+{
+  "supplier": {
+    "name": "शांति किराना भंडार",
+    "gstin": null
+  },
+  "bill": {
+    "number": "SYN-13",
+    "date": "2026-12-16"
+  },
+  "items": [
+    {
+      "raw_name": "आशीर्वाद आटा 5 किलो",
+      "quantity": "2",
+      "free_quantity": null,
+      "unit": "bag",
+      "rate": "260.00",
+      "discount": null,
+      "tax_rate": "5.00",
+      "tax_amount": null,
+      "amount": "520.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "ताज़ा दूध 500 मिली",
+      "quantity": "8",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "27.00",
+      "discount": null,
+      "tax_rate": "0.00",
+      "tax_amount": null,
+      "amount": "216.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "बासमती चावल 5kg",
+      "quantity": "2",
+      "free_quantity": null,
+      "unit": "bag",
+      "rate": "480.00",
+      "discount": null,
+      "tax_rate": "5.00",
+      "tax_amount": null,
+      "amount": "960.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "सरसों तेल 1 लीटर",
+      "quantity": "4",
+      "free_quantity": null,
+      "unit": "btl",
+      "rate": "160.00",
+      "discount": null,
+      "tax_rate": "5.00",
+      "tax_amount": null,
+      "amount": "640.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "टाटा नमक 1 किलो",
+      "quantity": "10",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "25.00",
+      "discount": null,
+      "tax_rate": "0.00",
+      "tax_amount": null,
+      "amount": "250.00",
+      "batch": null,
+      "expiry": null
+    }
+  ],
+  "totals": {
+    "taxable": "2586.00",
+    "cgst": "53.00",
+    "sgst": "53.00",
+    "igst": null,
+    "other": null,
+    "round_off": "0.00",
+    "total": "2692.00"
+  },
+  "meta": {
+    "bill_id": "syn-kirana-013",
+    "supplier_key": "syn-shanti-hindi",
+    "split": "dev",
+    "source": "synthetic",
+    "style": "printed",
+    "quality": "clean",
+    "pages": 1
+  }
+}

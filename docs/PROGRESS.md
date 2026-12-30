@@ -1,8 +1,8 @@
 # Pramaan — Progress Tracker
 
 ## Current Phase
-**Phase 4 — Step 4(b) complete (73/73 tests passing + web production build verified); Step 4(c) not started**
-*(Phase 0, 1, 3 closed; Phase 2 synthetic baseline done — `gemini-3.5-flash-lite`: 60% v1, 100% parser v2; real bills and `gemini-3.8-flash` pending)*
+**Phase 7 — Step 7(a) complete (102/102 tests passing, typecheck & web build verified); awaiting user image check before Step 7(b)**
+*(Phase 0–4 closed; Phase 5 built and verified 97/97, pending user phone check; Phase 2 real bills and `gemini-3.8-flash` pending)*
 
 ## Done
 - **Phase 0:** Rules (`AGENTS.md`, `CLAUDE.md`), `docs/spec.md`, `docs/PROGRESS.md`, `docs/CHECKLIST.md`, `docs/journal/`.
@@ -26,7 +26,27 @@
   - **Web (`apps/web`):** React + Vite + React Router + Tailwind (TypeScript). Screens: login, signup, change password, bills list, upload, review. Mobile-first, green accent, amber warnings, Noto Sans, icon + text. Vite dev server on port `3000` proxying `/v1` to API; cookies + CSRF preserved; access token in memory, single-flight refresh across tabs (with fallback when `navigator.locks` is unavailable); `trust proxy` on API so rate limits use client IP. Production serves `apps/web/dist` on the same origin (Express static + SPA fallback or reverse proxy).
   - **Build order:** `4(a)` web scaffold, auth, bills list, upload → `4(b)` checks, PDF/image processing, migrations → `4(c)` edit, approve, review screen.
 - **Web Phase Note:** Web client must serialize refresh requests so only one refresh runs at a time, including across browser tabs (e.g., via `navigator.locks` / `BroadcastChannel`). Also decide between a same-origin proxy (Next.js BFF/rewrites) and CORS with `credentials: true` restricted to `CORS_ORIGIN` (no CORS middleware is mounted yet).
-- **Phases 4–10:** Review/checks, product matching, reports, pilots, deploy.
+- **Phase 5 Plan (Approved with 8 Changes):**
+  - **Phase 4 Follow-ups (in 5a):** Compare numbers by exact decimal value in `corrections` (`"2"` vs `"2.0000"` not logged as an edit); keep `line_items.id` stable across edits/reorders and clear `product_id` when `raw_name` changes.
+  - **Matching Rules (v1):** Only an **exact saved alias** matches automatically; fuzzy `pg_trgm` matches are **suggestions** the user confirms. Pack size & unit stay part of the alias; missing pack size never auto-matches. One base unit per type: `g`, `ml`, `pcs`, `m`.
+  - **Normalisation & `base_quantity`:** Unicode-aware normalisation preserving Hindi vowel marks (`\p{L}\p{M}\p{N}`). `base_quantity` includes `free_quantity` (e.g. `(quantity + free_quantity) * pack_size` in base unit).
+  - **Aliases & Approved Bills:** Wrong aliases can be corrected/removed (confirming again replaces them). Product/category matching is also allowed on `approved` bills without changing any bill values; unmatched items display as `"Uncategorised"`.
+  - **Mock AI & Thresholds:** Mock batch suggestions are clearly labelled, never saved without user confirmation, and disabled in `NODE_ENV=production`. Real kirana item names will decide suggestion thresholds (reported as **untested** on real items until collected).
+  - **Build Order:** `5(a)` Phase 4 follow-ups + migration `007` (`pg_trgm`, `categories`, `brands`, `products`, `product_aliases`, default sector categories, RLS) → `5(b)` normalisation, matching engine, hard negative tests, mock suggester, catalogue APIs → `5(c)` Review matching UI + Products/Categories screen.
+- **Phase 6 Plan (Approved with 7 Changes):**
+  - **Scope & Owner-Only:** Count only `approved` bills by `bill_date`. `GET /v1/reports/spend` and `GET /v1/exports/bills.csv` are owner-only (`403` for `staff`).
+  - **Inclusive vs Exclusive & Unexplained Difference:** Inclusive lines use `tax_amount`, then `tax_rate` (`amount * 100 / (100 + rate)`), and only then proportional allocation. `"ambiguous"` treats lines as pre-tax; `"neither"` uses exclusive + surfaces the gap. `unexplained = total - tax - other - round_off - itemSpend` works even when `taxable` is empty, named `"Unexplained difference"`, and flagged if `> ₹1`.
+  - **Warnings & Mock Exclusion:** Approved bills with no `bill_date` or no `total` are excluded from month totals and shown as warnings; approved bills that look like duplicates trigger a warning. Mock bills are excluded from reports in `production` and clearly labelled in non-prod.
+  - **History & CSV:** `GET /v1/bills` is paginated (`limit`/`offset` + filters + `original_image_url`). `GET /v1/exports/bills.csv` exports **all** filtered bills with UTF-8 BOM, `is_mock` column, and formula guard on **text cells only** (never numeric values like `-0.50`).
+  - **Build Order:** `6(a)` backend filters, `/reports/spend`, `/exports/bills.csv`, tests → `6(b)` web History filters + CSV download + `/spend` drill-down screen.
+- **Phase 7 Plan ("Synthetic Demo", Approved with 7 Changes):**
+  - **Hard Production Guard:** Live Gemini is **impossible** when `NODE_ENV=production`, even if the synthetic flag is set.
+  - **Strict Allowlist:** Call Gemini only if **every** file of a bill has its SHA-256 on the committed `synthetic-allowlist.json`, and send only pages made from the verified bytes. A test verifies every allowlisted hash matches a committed synthetic file.
+  - **No Silent Mock Fallback:** An allowlisted bill whose Gemini call or parsing fails becomes `"failed"` — never replaced with mock data.
+  - **Rate Limits & No Auto-Retry on 429:** No automatic retry after HTTP `429`. Cap calls per day, reuse saved results, and never log `GEMINI_API_KEY`.
+  - **Dataset Rules:** Keep the original 10 bills (`001`–`010`) unchanged. Tune only on `dev` bills, never on `test`. Call cursive/handwritten fonts `"handwriting-style"` (never reported as handwriting accuracy). Include deliberate bill errors so checks and reports catch them.
+  - **External Dataset Licence Note:** `Divya52/indian-gst-invoices` (Hugging Face) is licensed under **CC-BY-4.0** (attribution required if imported later).
+- **Phases 7–10:** Synthetic demo, pharmacy, hardware, deploy.
 
 ## Decisions
 - **Product Name:** Always `Pramaan`.

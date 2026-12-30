@@ -71,3 +71,85 @@ flowchart LR
   - Missing inputs return `"Cannot check"` (never `"Numbers agree"`). Unusual GSTIN state codes (`< 01` or `> 38`) return a `warning` (`"Unusual state code"`), not an error. Never labels a bill `"genuine"` or `"fake"`.
 - **PDF-to-PNG & Image Resizing (`apps/worker/src/media.ts`, `processor.ts`)**:
   - Renders up to 5 PDF pages via `pdfjs-dist` + `@napi-rs/canvas`, auto-rotates images by EXIF (`sharp().rotate()`), resizes all pages to `<= 2048px` on the longest side, strips metadata, uploads to `shops/<shop_id>/bills/<bill_id>/rendered-page-<n>.png`, and records them in `bill_rendered_pages`.
+
+### Step 4(b) Review Fixes
+- **Unique per-run storage keys:** Derived pages now upload to `shops/<shop_id>/bills/<bill_id>/runs/<run_id>/rendered-page-<n>.png`, so an overlapping job run that sees `protected` never deletes the first run's recorded images. Replaced keys on retry are queued into `pending_file_deletions`.
+- **Duplicate reuse:** Now renders and records `bill_rendered_pages` for the duplicate bill as well, and copies `isMock` from the source bill's latest `ok` `extraction_runs` row instead of always setting `isMock: true`.
+- **PDF scale cap:** Removed the `0.5` minimum scale floor in `media.ts` so huge PDFs (e.g. `10000×10000` pt) still cap at `<= 2048px` before rendering; verified visible PDF text renders non-blank.
+- **Checks improvements:**
+  - Missing one of CGST/SGST returns `"Cannot check"`.
+  - `"today"` uses `Asia/Kolkata` (`getTodayKolkataIso`).
+  - `detectTaxMode` returns `"exclusive" | "inclusive" | "ambiguous" | "neither"`, catches wrong `totals.taxable` on exclusive bills, and returns `"Cannot check"` if a line amount is missing when tax is present.
+  - Tiered line tolerances: `<= ₹0.05` pass (`"Numbers agree"`), `₹0.05–₹0.50` warning (`"Small rounding difference"`), `> ₹0.50` fail (`"Check needed"`).
+
+
+---
+
+## Step 4(c): Edit, Approve, Concurrency & Mobile-First Review Screen
+
+### 1. What Was Built and Why
+- **`packages/shared/src/checks.ts`**: Allowed `sector: "other"` in `BillCheckInput` and updated `"neither"` and `"ambiguous"` `BILL_TOTAL` messages to plain English (`"Neither tax-included nor tax-added total matches printed total..."` and `"Both tax-included and tax-added totals fit."`).
+- **`apps/api/src/modules/bills/review-service.ts`**: Added Zod validation (`PatchBillSchema`, `ApproveBillSchema`), `computeChecksForBill`, `resolveOrCreateSupplier` (looks up or inserts a shop supplier by GSTIN or name), `loadPossibleDuplicates` (metadata duplicate warning when another non-failed bill shares `number` + `bill_date`), `isBillMockFromRuns` (`model === 'mock-phase3'` or `raw_output.isMock === true`), and `sameTimestamp`.
+- **`apps/api/src/modules/bills/routes.ts`**:
+  - Extended `GET /v1/bills/:id` to join supplier/shop sector and return `checksSummary`, `possibleDuplicates`, and `isMock`.
+  - Added `PATCH /v1/bills/:id` (`needs_review` only, `FOR UPDATE OF b`, `expectedUpdatedAt` optimistic concurrency, supplier link/create, `corrections` audit rows, `line_items` replacement preserving `boxes`/`metadata`, server-side check recomputation).
+  - Added `POST /v1/bills/:id/approve` (`needs_review` only, `FOR UPDATE OF b`, `expectedUpdatedAt` check, production mock block via `extraction_runs`, `confirmWarnings` gate when any check is `fail`/`warning`/`cannot_check`, sets `approved` + `approved_by` + `approved_at`).
+- **`apps/web/src/pages/BillReviewPage.tsx`**, **`App.tsx`**, **`BillsListPage.tsx`**: Mobile-first Review screen (`/bills/:id`) with image viewer above fields on phones (sticky left on desktop), clear `"Sample data, not read from your bill"` mock banner, `possibleDuplicates` warning, problems-first checks list with plain-English `taxMode` text, editable header/totals/line items, `STALE_EDIT` reload banner, `CONFIRMATION_REQUIRED` inline confirmation, and read-only lock after approval.
+- **`apps/api/tests/bills-review.test.ts`**: 3 integration tests verifying edits, supplier link/create, `corrections`, `STALE_EDIT`, cross-shop `404`, `CONFIRMATION_REQUIRED`, concurrent double-approval (`[200, 409]`), post-approval edit lock, metadata duplicate detection, and production mock blocking even after line edits.
+
+### 2. The Intuition
+Extracting numbers with AI is only half the job—owners need to see the bill photo next to the numbers, understand what passed or failed in plain words, fix mistakes, and approve the bill without two people accidentally overwriting each other or letting sample mock data get approved in production.
+
+### 3. How Data and Code Flow
+```mermaid
+sequenceDiagram
+    participant Phone as Review UI (/bills/:id)
+    participant API as Express API (/v1/bills/:id)
+    participant DB as PostgreSQL (RLS + FOR UPDATE)
+
+    Phone->>API: GET /v1/bills/:id
+    API->>DB: Read bill + lines + runs + duplicates
+    DB-->>API: Row + updated_at
+    API-->>Phone: Detail + checksSummary + isMock
+    Phone->>API: PATCH /v1/bills/:id (expectedUpdatedAt)
+    API->>DB: SELECT ... FOR UPDATE OF b + check timestamp
+    DB-->>API: Log corrections + update + recompute checks
+    API-->>Phone: Updated bill + new updated_at + checksSummary
+    Phone->>API: POST /v1/bills/:id/approve (expectedUpdatedAt, confirmWarnings)
+    API->>DB: FOR UPDATE + check mock runs + check warnings -> status='approved'
+```
+
+### 4. Key Files & Functions
+- `PATCH /v1/bills/:id` & `POST /v1/bills/:id/approve` in `apps/api/src/modules/bills/routes.ts`: Both lock the bill row with `FOR UPDATE OF b` inside `withShopTransaction`, verify `status === 'needs_review'`, and compare `expectedUpdatedAt` via `sameTimestamp()` before mutating anything.
+- `isBillMockFromRuns` in `apps/api/src/modules/bills/review-service.ts`: Reads `extraction_runs` instead of trusting editable fields on `bills` or `line_items`, so re-editing a mock bill cannot strip its mock marker.
+
+### 5. Why This Approach & Alternatives
+- **Optimistic concurrency (`expectedUpdatedAt`) + `FOR UPDATE OF b`:** Prevents silent lost updates across two tabs or two concurrent approvals without holding long-lived database locks while the user is typing on their phone.
+- **Alternative:** Last-write-wins (simpler, but silently drops a coworker's edits) or pessimistic checkout locks (complex to expire if a phone closes).
+
+### 6. Errors We Hit and How We Fixed Them
+- No runtime test failures in Step 4(c): `npm run typecheck`, `npm run build --workspace=@pramaan/web`, and `npx vitest run --reporter=verbose` passed on the first full run (16 test files, 81/81 tests).
+
+### 7. Security & Scaling Points
+- Every query runs inside `withShopTransaction` (RLS scoped by `app.current_shop_id`). Cross-shop `PATCH` / `POST approve` returns `404`.
+- `NODE_ENV === "production"` blocks approval of any bill whose `extraction_runs` indicate mock data (`409 MOCK_APPROVAL_BLOCKED`).
+- `corrections` builds a clean audit trail per field for future accuracy tracking.
+
+### 8. Full-Stack Concepts Used
+- Optimistic Concurrency Control (`expectedUpdatedAt` + `409 STALE_EDIT`), pessimistic row serialization (`FOR UPDATE OF b`), server-authoritative validation/checks, audit logging (`corrections`), and responsive mobile-first layout (`grid-cols-1 lg:grid-cols-2`).
+
+### 9. Interview Questions with Answers
+1. **Why use both `expectedUpdatedAt` and `SELECT ... FOR UPDATE OF b`?**
+   `expectedUpdatedAt` catches stale edits made while the user was typing (across minutes), while `FOR UPDATE OF b` serializes two requests arriving at the exact same millisecond (like two concurrent `approve` clicks) so only one wins and the second sees the new `status` or `updated_at` and gets `409`.
+2. **Why check `extraction_runs` instead of a boolean on `line_items` to block mock approvals in production?**
+   Users can edit or replace `line_items` on the review screen. `extraction_runs` is an immutable record of what produced the bill's data, so editing lines cannot bypass the production mock guard.
+
+### 10. Questions for You to Answer Yourself
+1. If you open the same bill in two tabs, save an edit in Tab A, and then try to save in Tab B, why does Tab B get a `409` instead of overwriting Tab A?
+2. Why does `POST /v1/bills/:id/approve` recompute checks on the server instead of trusting a `checksPassed: true` boolean sent by the browser?
+3. Why is the mock bill banner (`"Sample data, not read from your bill"`) important when demonstrating Step 4(c) to a shop owner?
+
+### Step 4(c) Review Fixes
+- **`CORS_ORIGIN` takes one origin:** Updated run notes — `CORS_ORIGIN` accepts a single origin (e.g. `http://localhost:3000` on laptop, or `http://<YOUR_IP>:3000` on phone), never a comma-separated list, because CSRF origin checks compare `Origin` against `CORS_ORIGIN` exactly.
+- **`PATCH /v1/bills/:id` line-item preservation & full corrections:** Added `resolveLineItemForPatch()` and `collectLineItemCorrections()` in `review-service.ts` so re-inserting `line_items` preserves `base_quantity` and any omitted optional field (`undefined`), and `corrections` logs every edited field (`raw_name`, `quantity`, `free_quantity`, `unit`, `rate`, `discount`, `tax_rate`, `tax_amount`, `amount`, `batch`, `expiry`), added rows, and removed rows.
+- **Duplicate `rowIndex` validation:** Added `.superRefine` in `PatchBillSchema` so duplicate `rowIndex` values return `400 INVALID_PAYLOAD` instead of a PostgreSQL unique-constraint `500`.

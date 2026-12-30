@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type pg from "pg";
 import { withShopTransaction } from "./db.js";
 import { renderBillFilesToPngPages } from "./media.js";
@@ -130,10 +131,72 @@ export async function processExtractBillJob(deps: {
            ORDER BY row_index ASC`,
           [claim.duplicateOfBillId]
         );
-        return { totals: origRes.rows[0], items: itemsRes.rows };
+        const runRes = await client.query<{
+          model: string;
+          raw_output: { isMock?: boolean } | null;
+        }>(
+          `SELECT model, raw_output
+           FROM extraction_runs
+           WHERE bill_id = $1 AND status = 'ok'
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [claim.duplicateOfBillId]
+        );
+        const sourceRun = runRes.rows[0];
+        const sourceIsMock =
+          !sourceRun ||
+          sourceRun.model === "mock-phase3" ||
+          sourceRun.raw_output?.isMock === true;
+        return {
+          totals: origRes.rows[0],
+          items: itemsRes.rows,
+          sourceIsMock,
+        };
       });
 
       if (reused) {
+        const dupFiles = await withShopTransaction(pool, shopId, async (client) => {
+          const res = await client.query<{
+            page: number;
+            storage_key: string;
+            mime_type: string;
+          }>(
+            "SELECT page, storage_key, mime_type FROM bill_files WHERE bill_id = $1 ORDER BY page ASC",
+            [billId]
+          );
+          return res.rows;
+        });
+
+        const dupRendered: Array<{
+          page: number;
+          storageKey: string;
+          width: number;
+          height: number;
+          sizeBytes: number;
+        }> = [];
+        if (dupFiles.length > 0) {
+          const downloaded: Array<{ mimeType: string; bytes: Buffer }> = [];
+          for (const f of dupFiles) {
+            downloaded.push({
+              mimeType: f.mime_type,
+              bytes: await storage.getObject(f.storage_key),
+            });
+          }
+          const pages = await renderBillFilesToPngPages(downloaded);
+          const runId = crypto.randomUUID();
+          for (const rp of pages) {
+            const storageKey = `shops/${shopId}/bills/${billId}/runs/${runId}/rendered-page-${rp.page}.png`;
+            await storage.putObject(storageKey, rp.buffer, "image/png");
+            dupRendered.push({
+              page: rp.page,
+              storageKey,
+              width: rp.width,
+              height: rp.height,
+              sizeBytes: rp.sizeBytes,
+            });
+          }
+        }
+
         const commitReuse = await withShopTransaction(pool, shopId, async (client) => {
           const guard = await client.query<{ status: string }>(
             "SELECT status FROM bills WHERE id = $1 FOR UPDATE",
@@ -148,6 +211,32 @@ export async function processExtractBillJob(deps: {
           }
 
           await client.query("DELETE FROM line_items WHERE bill_id = $1", [billId]);
+          await client.query(
+            `INSERT INTO pending_file_deletions (shop_id, storage_key)
+             SELECT $1, storage_key FROM bill_rendered_pages WHERE bill_id = $2
+             ON CONFLICT (storage_key) DO NOTHING`,
+            [shopId, billId]
+          );
+          await client.query("DELETE FROM bill_rendered_pages WHERE bill_id = $1", [
+            billId,
+          ]);
+
+          for (const ur of dupRendered) {
+            await client.query(
+              `INSERT INTO bill_rendered_pages (
+                 shop_id, bill_id, page, storage_key, mime_type, width, height, size_bytes
+               ) VALUES ($1, $2, $3, $4, 'image/png', $5, $6, $7)`,
+              [
+                shopId,
+                billId,
+                ur.page,
+                ur.storageKey,
+                ur.width,
+                ur.height,
+                ur.sizeBytes,
+              ]
+            );
+          }
 
           for (const item of reused.items) {
             await client.query(
@@ -225,7 +314,7 @@ export async function processExtractBillJob(deps: {
               billId,
               Date.now() - startedAt,
               JSON.stringify({
-                isMock: true,
+                isMock: reused.sourceIsMock,
                 reusedFromBillId: claim.duplicateOfBillId,
               }),
             ]
@@ -235,6 +324,9 @@ export async function processExtractBillJob(deps: {
         });
 
         if (commitReuse !== "ok") {
+          await storage
+            .deleteObjects(dupRendered.map((r) => r.storageKey))
+            .catch(() => undefined);
           return { outcome: "skipped", reason: commitReuse };
         }
         return { outcome: "reused_duplicate" };
@@ -281,8 +373,9 @@ export async function processExtractBillJob(deps: {
       sizeBytes: number;
     }> = [];
 
+    const runId = crypto.randomUUID();
     for (const rp of renderedPages) {
-      const storageKey = `shops/${shopId}/bills/${billId}/rendered-page-${rp.page}.png`;
+      const storageKey = `shops/${shopId}/bills/${billId}/runs/${runId}/rendered-page-${rp.page}.png`;
       await storage.putObject(storageKey, rp.buffer, "image/png");
       uploadedRendered.push({
         page: rp.page,
@@ -318,6 +411,12 @@ export async function processExtractBillJob(deps: {
 
       // Replace line_items and bill_rendered_pages so retries never create duplicates
       await client.query("DELETE FROM line_items WHERE bill_id = $1", [billId]);
+      await client.query(
+        `INSERT INTO pending_file_deletions (shop_id, storage_key)
+         SELECT $1, storage_key FROM bill_rendered_pages WHERE bill_id = $2
+         ON CONFLICT (storage_key) DO NOTHING`,
+        [shopId, billId]
+      );
       await client.query("DELETE FROM bill_rendered_pages WHERE bill_id = $1", [
         billId,
       ]);

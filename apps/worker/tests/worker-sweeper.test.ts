@@ -15,6 +15,7 @@ import {
   processExtractBillJob,
   type ExtractBillJobData,
 } from "../src/processor.js";
+import { renderBillFilesToPngPages } from "../src/media.js";
 import {
   S3WorkerStorageProvider,
   type WorkerStorageProvider,
@@ -930,5 +931,161 @@ describe("Phase 3(c): Worker (Mock Only), Retry, Stuck Recovery, Sweeper & Orpha
 
     await sweeper.sweepPendingDeletions();
     expect((await fetch(acctRenderedUrl)).status).toBe(404);
-  });
+  }, 15_000);
+
+  it("Phase 4(b) fixes: unique run keys protect overlapping runs, duplicate reuse creates rendered pages & preserves non-mock flag, and huge PDFs render capped with visible text", async () => {
+    // 1. Huge PDF MediaBox [0 0 10000 10000] renders <= 2048px, and text PDF renders non-blank
+    const textPdfObjs = [
+      `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
+      `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`,
+      `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10000 10000] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`,
+      `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`,
+      `5 0 obj\n<< /Length 58 >>\nstream\nBT /F1 600 Tf 1000 5000 Td (PRAMAAN BILL 123) Tj ET\nendstream\nendobj\n`,
+    ];
+    let body = "%PDF-1.4\n";
+    const offs = [0];
+    for (const o of textPdfObjs) {
+      offs.push(Buffer.byteLength(body, "utf8"));
+      body += o;
+    }
+    const xref = Buffer.byteLength(body, "utf8");
+    body += `xref\n0 ${textPdfObjs.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= textPdfObjs.length; i += 1) {
+      body += `${String(offs[i]).padStart(10, "0")} 00000 n \n`;
+    }
+    body += `trailer\n<< /Size ${textPdfObjs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+
+    const renderedHuge = await renderBillFilesToPngPages([
+      { mimeType: "application/pdf", bytes: Buffer.from(body, "utf8") },
+    ]);
+    expect(renderedHuge.length).toBe(1);
+    expect(renderedHuge[0].width).toBeLessThanOrEqual(2048);
+    expect(renderedHuge[0].height).toBeLessThanOrEqual(2048);
+    // Must contain dark ink pixels (not blank white)
+    const { data: rawPx } = await sharp(renderedHuge[0].buffer)
+      .grayscale()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    let darkPixels = 0;
+    for (let i = 0; i < rawPx.length; i += 1) {
+      if (rawPx[i] < 180) darkPixels += 1;
+    }
+    expect(darkPixels).toBeGreaterThan(50);
+
+    // 2. Overlapping run cleanup does NOT delete first run's recorded bill_rendered_pages
+    const png = await makeSharpPng(7);
+    const upForm = new FormData();
+    upForm.append(
+      "files",
+      new Blob([Uint8Array.from(png)], { type: "image/png" }),
+      "overlap.png"
+    );
+    const upRes = await fetch(`${baseUrl}/v1/bills`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenA}` },
+      body: upForm,
+    });
+    const overlapBillId = ((await upRes.json()) as { bill: { id: string } }).bill.id;
+
+    let firstUrl = "";
+    for (let i = 0; i < 40; i += 1) {
+      const r = await fetch(`${baseUrl}/v1/bills/${overlapBillId}`, {
+        headers: { Authorization: `Bearer ${tokenA}` },
+      });
+      const j = (await r.json()) as {
+        bill: { status: string };
+        renderedPages: Array<{ signedUrl: string }>;
+      };
+      if (j.bill.status === "needs_review") {
+        firstUrl = j.renderedPages[0]?.signedUrl ?? "";
+        break;
+      }
+      await new Promise((res) => setTimeout(res, 100));
+    }
+    expect(firstUrl).toBeTruthy();
+
+    // Simulate an overlapping second run that was claimed while uploaded, then finds bill already needs_review
+    await withShopTransaction(appPool, shopAId, async (c) => {
+      await c.query("UPDATE bills SET status = 'processing' WHERE id = $1", [
+        overlapBillId,
+      ]);
+    });
+    const overlappingStorage: WorkerStorageProvider = {
+      putObject: workerStorage.putObject.bind(workerStorage),
+      getObject: async (key) => {
+        const b = await workerStorage.getObject(key);
+        // First run finishes right before second run commits
+        await withShopTransaction(appPool, shopAId, async (c) => {
+          await c.query("UPDATE bills SET status = 'needs_review' WHERE id = $1", [
+            overlapBillId,
+          ]);
+        });
+        return b;
+      },
+      listObjects: workerStorage.listObjects.bind(workerStorage),
+      deleteObjects: workerStorage.deleteObjects.bind(workerStorage),
+      close: workerStorage.close.bind(workerStorage),
+    };
+    const overlapRes = await processExtractBillJob({
+      pool: appPool,
+      storage: overlappingStorage,
+      data: { shopId: shopAId, billId: overlapBillId },
+    });
+    expect(overlapRes).toEqual({ outcome: "skipped", reason: "protected" });
+    // First run's recorded image must STILL be intact!
+    expect((await fetch(firstUrl)).status).toBe(200);
+
+    // 3. Duplicate reuse creates renderedPages AND copies isMock=false from non-mock source run
+    await withShopTransaction(appPool, shopAId, async (c) => {
+      await c.query(
+        `INSERT INTO extraction_runs (shop_id, bill_id, model, prompt_version, parser_version, raw_output, status)
+         VALUES ($1, $2, 'gemini-3.5-flash-lite', 'v1', 'v2', '{"isMock":false}'::jsonb, 'ok')`,
+        [shopAId, overlapBillId]
+      );
+    });
+    const dupForm = new FormData();
+    dupForm.append(
+      "files",
+      new Blob([Uint8Array.from(png)], { type: "image/png" }),
+      "overlap-dup.png"
+    );
+    dupForm.append("confirmDuplicate", "true");
+    const dupUp = await fetch(`${baseUrl}/v1/bills`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenA}` },
+      body: dupForm,
+    });
+    expect(dupUp.status).toBe(201);
+    const dupId = ((await dupUp.json()) as { bill: { id: string } }).bill.id;
+
+    let dupDetail:
+      | {
+          bill: { status: string };
+          renderedPages: Array<{ signedUrl: string }>;
+        }
+      | undefined;
+    for (let i = 0; i < 40; i += 1) {
+      const r = await fetch(`${baseUrl}/v1/bills/${dupId}`, {
+        headers: { Authorization: `Bearer ${tokenA}` },
+      });
+      const j = (await r.json()) as NonNullable<typeof dupDetail>;
+      if (j.bill.status === "needs_review") {
+        dupDetail = j;
+        break;
+      }
+      await new Promise((res) => setTimeout(res, 100));
+    }
+    expect(dupDetail).toBeDefined();
+    expect(dupDetail!.renderedPages.length).toBe(1);
+    expect((await fetch(dupDetail!.renderedPages[0].signedUrl)).status).toBe(200);
+
+    const dupRun = await withShopTransaction(appPool, shopAId, async (c) => {
+      const r = await c.query<{ raw_output: { isMock: boolean } }>(
+        "SELECT raw_output FROM extraction_runs WHERE bill_id = $1 ORDER BY created_at DESC LIMIT 1",
+        [dupId]
+      );
+      return r.rows[0].raw_output;
+    });
+    expect(dupRun.isMock).toBe(false);
+  }, 15_000);
 });

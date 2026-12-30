@@ -1,0 +1,108 @@
+{
+  "supplier": {
+    "name": "Bharat Kirana & Oil",
+    "gstin": "27AAACB5678Q1Z2"
+  },
+  "bill": {
+    "number": "SYN-24",
+    "date": "2026-11-24"
+  },
+  "items": [
+    {
+      "raw_name": "Fortune Oil 1L",
+      "quantity": "4",
+      "free_quantity": null,
+      "unit": "btl",
+      "rate": "145.00",
+      "discount": null,
+      "tax_rate": "5.00",
+      "tax_amount": null,
+      "amount": "580.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "Parle-G 100g",
+      "quantity": "12",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "10.00",
+      "discount": null,
+      "tax_rate": "18.00",
+      "tax_amount": null,
+      "amount": "120.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "Maggi 2-Min 70g",
+      "quantity": "10",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "14.00",
+      "discount": null,
+      "tax_rate": "12.00",
+      "tax_amount": null,
+      "amount": "140.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "Surf Excel 1kg",
+      "quantity": "2",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "130.00",
+      "discount": null,
+      "tax_rate": "18.00",
+      "tax_amount": null,
+      "amount": "260.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "Amul Taaza Toned 500ml",
+      "quantity": "10",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "28.00",
+      "discount": null,
+      "tax_rate": "0.00",
+      "tax_amount": null,
+      "amount": "280.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "Tata Iodised Salt 1kg",
+      "quantity": "6",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "25.00",
+      "discount": null,
+      "tax_rate": "0.00",
+      "tax_amount": null,
+      "amount": "150.00",
+      "batch": null,
+      "expiry": null
+    }
+  ],
+  "totals": {
+    "taxable": "1530.00",
+    "cgst": "57.10",
+    "sgst": "57.10",
+    "igst": null,
+    "other": null,
+    "round_off": "0.00",
+    "total": "1644.20"
+  },
+  "meta": {
+    "bill_id": "syn-kirana-024",
+    "supplier_key": "syn-bharat-traders",
+    "split": "dev",
+    "source": "synthetic",
+    "style": "printed",
+    "quality": "blurred",
+    "pages": 1
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "supplier": {
+    "name": "गणेश जनरल स्टोर्स",
+    "gstin": null
+  },
+  "bill": {
+    "number": "SYN-22",
+    "date": "2026-12-18"
+  },
+  "items": [
+    {
+      "raw_name": "अमूल ताज़ा दूध 500 मिली",
+      "quantity": "6",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "27.00",
+      "discount": null,
+      "tax_rate": "0.00",
+      "tax_amount": null,
+      "amount": "162.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "बासमती राइस 5 किलो",
+      "quantity": "1",
+      "free_quantity": null,
+      "unit": "bag",
+      "rate": "480.00",
+      "discount": null,
+      "tax_rate": "5.00",
+      "tax_amount": null,
+      "amount": "480.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "कच्ची घानी सरसों तेल 1L",
+      "quantity": "3",
+      "free_quantity": null,
+      "unit": "btl",
+      "rate": "160.00",
+      "discount": null,
+      "tax_rate": "5.00",
+      "tax_amount": null,
+      "amount": "480.00",
+      "batch": null,
+      "expiry": null
+    },
+    {
+      "raw_name": "टाटा आयोडीन नमक 1kg",
+      "quantity": "8",
+      "free_quantity": null,
+      "unit": "pkt",
+      "rate": "25.00",
+      "discount": null,
+      "tax_rate": "0.00",
+      "tax_amount": null,
+      "amount": "200.00",
+      "batch": null,
+      "expiry": null
+    }
+  ],
+  "totals": {
+    "taxable": "1322.00",
+    "cgst": "24.00",
+    "sgst": "24.00",
+    "igst": null,
+    "other": null,
+    "round_off": "0.00",
+    "total": "1375.00"
+  },
+  "meta": {
+    "bill_id": "syn-kirana-022",
+    "supplier_key": "syn-ganesh-hindi-test",
+    "split": "test",
+    "source": "synthetic",
+    "style": "printed",
+    "quality": "clean",
+    "pages": 1
+  }
+}

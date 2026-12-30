@@ -158,4 +158,110 @@ describe("Phase 4(b): Exact-Decimal Bill Consistency Checks", () => {
     );
     expect(res.checks.find((c) => c.code === "BILL_TOTAL")?.status).toBe("pass");
   });
+
+  it("returns 'Cannot check' when only one of CGST or SGST is present", () => {
+    const res = runBillConsistencyChecks({
+      billDate: "2026-12-20",
+      todayDate: "2026-12-29",
+      taxable: "100.00",
+      cgst: "5.00",
+      sgst: null,
+      igst: null,
+      total: "110.00",
+      lineItems: [
+        { rowIndex: 0, rawName: "Item", quantity: "1", rate: "100.00", amount: "100.00" },
+      ],
+    });
+    const taxCheck = res.checks.find((c) => c.code === "TAX_SPLIT");
+    expect(taxCheck?.status).toBe("cannot_check");
+    expect(taxCheck?.label).toBe("Cannot check");
+  });
+
+  it("uses Asia/Kolkata date for today (02:30 IST is Dec 30 even though UTC is Dec 29)", () => {
+    const ist0230 = new Date("2026-12-29T21:00:00.000Z"); // 2026-12-30 02:30 IST
+    const res = runBillConsistencyChecks({
+      billDate: "2026-12-30",
+      now: ist0230,
+      taxable: "100.00",
+      cgst: "0.00",
+      sgst: "0.00",
+      total: "100.00",
+      lineItems: [
+        { rowIndex: 0, rawName: "Item", quantity: "1", rate: "100.00", amount: "100.00" },
+      ],
+    });
+    expect(res.checks.find((c) => c.code === "BILL_DATE")?.status).toBe("pass");
+  });
+
+  it("catches wrong taxable amount on exclusive bills, missing line amount in inclusive bills, and 'neither' mode", () => {
+    // 1. Wrong taxable on tax-exclusive bill
+    const wrongTaxable = runBillConsistencyChecks({
+      billDate: "2026-12-20",
+      todayDate: "2026-12-29",
+      taxable: "90.00", // line sum is 100.00!
+      cgst: "5.00",
+      sgst: "5.00",
+      total: "110.00",
+      lineItems: [
+        { rowIndex: 0, rawName: "Item", quantity: "1", rate: "100.00", amount: "100.00" },
+      ],
+    });
+    expect(wrongTaxable.hasFailures).toBe(true);
+    expect(
+      wrongTaxable.checks.some(
+        (c) => c.field === "totals.taxable" && c.status === "fail"
+      )
+    ).toBe(true);
+
+    // 2. Missing line amount when tax is present -> Cannot check total
+    const missingLine = runBillConsistencyChecks({
+      billDate: "2026-12-20",
+      todayDate: "2026-12-29",
+      cgst: "5.00",
+      sgst: "5.00",
+      total: "110.00",
+      lineItems: [
+        { rowIndex: 0, rawName: "Item A", quantity: "1", rate: "50.00", amount: "50.00" },
+        { rowIndex: 1, rawName: "Item B", quantity: "1", rate: "50.00", amount: null },
+      ],
+    });
+    expect(missingLine.checks.find((c) => c.code === "BILL_TOTAL")?.status).toBe(
+      "cannot_check"
+    );
+
+    // 3. Neither inclusive nor exclusive fits -> says neither fits
+    const neitherFits = runBillConsistencyChecks({
+      sector: "other",
+      billDate: "2026-12-20",
+      todayDate: "2026-12-29",
+      taxable: "100.00",
+      cgst: "5.00",
+      sgst: "5.00",
+      total: "150.00",
+      lineItems: [
+        { rowIndex: 0, rawName: "Item", quantity: "1", rate: "100.00", amount: "100.00" },
+      ],
+    });
+    expect(neitherFits.taxMode).toBe("neither");
+    const totalCheck = neitherFits.checks.find((c) => c.code === "BILL_TOTAL");
+    expect(totalCheck?.status).toBe("fail");
+    expect(totalCheck?.message.toLowerCase()).toContain("neither");
+  });
+
+  it("enforces tiered line tolerances: pass <= ₹0.05, warning <= ₹0.50, fail > ₹0.50", () => {
+    const res = runBillConsistencyChecks({
+      billDate: "2026-12-20",
+      todayDate: "2026-12-29",
+      total: "60.85",
+      lineItems: [
+        { rowIndex: 0, rawName: "Pass 0.04", quantity: "1", rate: "20.00", amount: "20.04" },
+        { rowIndex: 1, rawName: "Warn 0.30", quantity: "1", rate: "20.00", amount: "20.30" },
+        { rowIndex: 2, rawName: "Fail 0.51", quantity: "1", rate: "20.00", amount: "20.51" },
+      ],
+    });
+    const lineChecks = res.checks.filter((c) => c.code === "LINE_AMOUNT");
+    expect(lineChecks[0].status).toBe("pass");
+    expect(lineChecks[1].status).toBe("warning");
+    expect(lineChecks[2].status).toBe("fail");
+  });
 });

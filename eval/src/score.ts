@@ -9,7 +9,7 @@ export interface BillScore {
   billId: string;
   failed: boolean;
   source: "synthetic" | "real";
-  style: "printed" | "handwritten";
+  style: GroundTruthBill["meta"]["style"];
   keyHeaderMatched: number;
   keyHeaderTotal: number;
   keyHeaderAccuracy: number;

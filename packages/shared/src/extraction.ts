@@ -65,7 +65,7 @@ export const GroundTruthMetaSchema = z.object({
   supplier_key: z.string().min(1),
   split: z.enum(["dev", "test"]),
   source: z.enum(["synthetic", "real"]),
-  style: z.enum(["printed", "handwritten"]),
+  style: z.enum(["printed", "handwritten", "handwriting-style"]),
   quality: z.enum(["clean", "blurred", "rotated"]),
   pages: z.number().int().positive(),
 });

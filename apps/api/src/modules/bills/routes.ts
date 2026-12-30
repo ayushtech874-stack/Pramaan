@@ -21,13 +21,34 @@ import {
   type DetectedMimeType,
 } from "./file-validation.js";
 import type { BillJobQueue } from "./queue.js";
+import {
+  ApproveBillSchema,
+  PatchBillSchema,
+  collectLineItemCorrections,
+  computeChecksForBill,
+  isBillMockFromRuns,
+  loadPossibleDuplicates,
+  resolveLineItemForPatch,
+  resolveOrCreateSupplier,
+  sameFieldValue,
+  sameTimestamp,
+  type BillDetailRow,
+  type ExtractionRunRow,
+  type LineItemRow,
+} from "./review-service.js";
+import type { Sector } from "@pramaan/shared";
+import {
+  computeBaseQuantity,
+  extractPackFromName,
+  normalizeItemText,
+  normalizeUnitAndSize,
+} from "@pramaan/shared";
+import { matchBillLineItems } from "../catalogue/matching.js";
+import { BillFilterQuerySchema, buildBillFilterWhere } from "./filters.js";
 
 const UuidParamSchema = z.string().uuid();
 
-const ListBillsQuerySchema = z.object({
-  status: z
-    .enum(["uploaded", "processing", "needs_review", "approved", "failed"])
-    .optional(),
+const ListBillsQuerySchema = BillFilterQuerySchema.extend({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   offset: z.coerce.number().int().min(0).default(0),
 });
@@ -328,7 +349,8 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
 
   /**
    * GET /v1/bills
-   * Lists bills for the authenticated user's shop only.
+   * Lists paginated bills for the authenticated user's shop with search, date,
+   * supplier, and status filters plus signed original image URLs.
    */
   router.get("/", auth, async (req: Request, res: Response) => {
     const parsed = ListBillsQuerySchema.safeParse(req.query);
@@ -338,24 +360,87 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
     }
 
     const { shopId } = req.auth!;
-    const { status, limit, offset } = parsed.data;
+    const { limit, offset, ...filters } = parsed.data;
+    const { whereSql, values } = buildBillFilterWhere(filters);
 
-    const bills = await withShopTransaction(deps.pool, shopId, async (client) => {
-      const result = await client.query(
-        `SELECT id, supplier_id, number, bill_date, taxable, cgst, sgst, igst,
-                other, round_off, total, status, blur_warning,
-                duplicate_of_bill_id, error_code, error_message,
-                created_at, updated_at
-         FROM bills
-         WHERE ($1::text IS NULL OR status = $1)
-         ORDER BY created_at DESC
-         LIMIT $2 OFFSET $3`,
-        [status ?? null, limit, offset]
+    const { rows, total } = await withShopTransaction(deps.pool, shopId, async (client) => {
+      const countRes = await client.query<{ total: string }>(
+        `SELECT count(*)::text AS total
+         FROM bills b
+         LEFT JOIN suppliers s ON s.id = b.supplier_id AND s.shop_id = b.shop_id
+         ${whereSql}`,
+        values
       );
-      return result.rows;
+      const totalCount = Number(countRes.rows[0]?.total ?? "0");
+
+      const limitIdx = values.length + 1;
+      const offsetIdx = values.length + 2;
+      const result = await client.query<{
+        id: string;
+        supplier_id: string | null;
+        supplier_name: string | null;
+        number: string | null;
+        bill_date: string | null;
+        taxable: string | null;
+        cgst: string | null;
+        sgst: string | null;
+        igst: string | null;
+        other: string | null;
+        round_off: string | null;
+        total: string | null;
+        status: string;
+        blur_warning: boolean;
+        duplicate_of_bill_id: string | null;
+        error_code: string | null;
+        error_message: string | null;
+        created_at: string;
+        updated_at: string;
+        is_mock: boolean;
+        first_storage_key: string | null;
+      }>(
+        `SELECT b.id, b.supplier_id, s.name AS supplier_name,
+                b.number, b.bill_date::text,
+                b.taxable::text, b.cgst::text, b.sgst::text, b.igst::text,
+                b.other::text, b.round_off::text, b.total::text,
+                b.status, b.blur_warning,
+                b.duplicate_of_bill_id, b.error_code, b.error_message,
+                b.created_at::text, b.updated_at::text,
+                EXISTS (
+                  SELECT 1 FROM extraction_runs er
+                  WHERE er.bill_id = b.id
+                    AND er.status = 'ok'
+                    AND (er.model = 'mock-phase3' OR (er.raw_output->>'isMock')::boolean = true)
+                ) AS is_mock,
+                (
+                  SELECT bf.storage_key
+                  FROM bill_files bf
+                  WHERE bf.bill_id = b.id
+                  ORDER BY bf.page ASC
+                  LIMIT 1
+                ) AS first_storage_key
+         FROM bills b
+         LEFT JOIN suppliers s ON s.id = b.supplier_id AND s.shop_id = b.shop_id
+         ${whereSql}
+         ORDER BY b.created_at DESC
+         LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        [...values, limit, offset]
+      );
+      return { rows: result.rows, total: totalCount };
     });
 
-    res.json({ bills });
+    const bills = await Promise.all(
+      rows.map(async ({ first_storage_key, ...rest }) => ({
+        ...rest,
+        original_image_url: first_storage_key
+          ? await deps.storage.getSignedReadUrl(first_storage_key, 300)
+          : null,
+      }))
+    );
+
+    res.json({
+      bills,
+      pagination: { total, limit, offset },
+    });
   });
 
   /**
@@ -373,16 +458,29 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
     const { shopId } = req.auth!;
 
     const detail = await withShopTransaction(deps.pool, shopId, async (client) => {
-      const billRes = await client.query(
-        `SELECT id, supplier_id, number, bill_date, taxable, cgst, sgst, igst,
-                other, round_off, total, status, blur_warning,
-                duplicate_of_bill_id, error_code, error_message,
-                created_by, created_at, updated_at
-         FROM bills
-         WHERE id = $1`,
+      const shopRes = await client.query<{ sector: Sector }>(
+        "SELECT sector FROM shops WHERE id = $1",
+        [shopId]
+      );
+      const sector = shopRes.rows[0]?.sector ?? "kirana";
+
+      const billRes = await client.query<BillDetailRow>(
+        `SELECT b.id, b.shop_id, b.supplier_id,
+                s.name AS supplier_name, s.gstin AS supplier_gstin,
+                b.number, b.bill_date::text,
+                b.taxable::text, b.cgst::text, b.sgst::text, b.igst::text,
+                b.other::text, b.round_off::text, b.total::text,
+                b.status, b.blur_warning, b.duplicate_of_bill_id,
+                b.error_code, b.error_message, b.created_by,
+                b.approved_by, b.approved_at::text,
+                b.created_at::text, b.updated_at::text
+         FROM bills b
+         LEFT JOIN suppliers s ON s.id = b.supplier_id AND s.shop_id = b.shop_id
+         WHERE b.id = $1`,
         [billId]
       );
       if (billRes.rowCount === 0) return null;
+      const bill = billRes.rows[0];
 
       const filesRes = await client.query<{
         id: string;
@@ -400,19 +498,35 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
         [billId]
       );
 
-      const itemsRes = await client.query(
-        `SELECT id, row_index, product_id, raw_name, quantity, free_quantity,
-                unit, base_quantity, rate, discount, tax_rate, tax_amount,
-                amount, batch, expiry, boxes, metadata
-         FROM line_items
-         WHERE bill_id = $1
-         ORDER BY row_index ASC`,
+      const itemsRes = await client.query<
+        LineItemRow & {
+          product_name: string | null;
+          category_id: string | null;
+          category_name: string;
+          brand_name: string | null;
+        }
+      >(
+        `SELECT li.id, li.row_index, li.product_id, li.raw_name,
+                li.quantity::text, li.free_quantity::text, li.unit, li.base_quantity::text,
+                li.rate::text, li.discount::text, li.tax_rate::text, li.tax_amount::text,
+                li.amount::text, li.batch, li.expiry::text, li.boxes, li.metadata,
+                p.name AS product_name,
+                p.category_id,
+                COALESCE(c.name, 'Uncategorised') AS category_name,
+                b.name AS brand_name,
+                COALESCE(p.base_unit, li.metadata->>'normalizedBaseUnit') AS base_unit
+         FROM line_items li
+         LEFT JOIN products p ON p.id = li.product_id AND p.shop_id = li.shop_id
+         LEFT JOIN categories c ON c.id = p.category_id AND c.shop_id = p.shop_id
+         LEFT JOIN brands b ON b.id = p.brand_id AND b.shop_id = p.shop_id
+         WHERE li.bill_id = $1
+         ORDER BY li.row_index ASC`,
         [billId]
       );
 
-      const runsRes = await client.query(
+      const runsRes = await client.query<ExtractionRunRow>(
         `SELECT id, model, prompt_version, parser_version, input_tokens,
-                output_tokens, cost_usd, latency_ms, status, error, created_at
+                output_tokens, cost_usd::text, latency_ms, raw_output, status, error, created_at::text
          FROM extraction_runs
          WHERE bill_id = $1
          ORDER BY created_at DESC`,
@@ -436,12 +550,19 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
         [billId]
       );
 
+      const checksSummary = computeChecksForBill(sector, bill, itemsRes.rows);
+      const possibleDuplicates = await loadPossibleDuplicates(client, bill);
+      const isMock = isBillMockFromRuns(runsRes.rows);
+
       return {
-        bill: billRes.rows[0],
+        bill,
         files: filesRes.rows,
         renderedPages: renderedRes.rows,
         lineItems: itemsRes.rows,
         extractionRuns: runsRes.rows,
+        checksSummary,
+        possibleDuplicates,
+        isMock,
       };
     });
 
@@ -481,6 +602,9 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
       renderedPages: renderedPagesWithUrls,
       lineItems: detail.lineItems,
       extractionRuns: detail.extractionRuns,
+      checksSummary: detail.checksSummary,
+      possibleDuplicates: detail.possibleDuplicates,
+      isMock: detail.isMock,
     });
   });
 
@@ -584,6 +708,914 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
     await deps.jobQueue.enqueueExtractBill({ shopId, billId });
     res.status(202).json({ queued: true, billId });
   });
+
+  /**
+   * PATCH /v1/bills/:id
+   * Edits header/totals/supplier/lineItems on a `needs_review` bill,
+   * enforces optimistic concurrency (`expectedUpdatedAt`), logs `corrections`,
+   * links/creates supplier, and recomputes server-side consistency checks.
+   */
+  router.patch("/:id", auth, async (req: Request, res: Response) => {
+    const idParsed = UuidParamSchema.safeParse(req.params.id);
+    if (!idParsed.success) {
+      res.status(400).json({ error: "Invalid bill id" });
+      return;
+    }
+
+    const bodyParsed = PatchBillSchema.safeParse(req.body);
+    if (!bodyParsed.success) {
+      res.status(400).json({
+        error: "INVALID_PAYLOAD",
+        message: bodyParsed.error.issues[0]?.message ?? "Invalid update payload",
+      });
+      return;
+    }
+
+    const billId = idParsed.data;
+    const input = bodyParsed.data;
+    const { shopId, userId } = req.auth!;
+
+    const outcome = await withShopTransaction(deps.pool, shopId, async (client) => {
+      const shopRes = await client.query<{ sector: Sector }>(
+        "SELECT sector FROM shops WHERE id = $1",
+        [shopId]
+      );
+      const sector = shopRes.rows[0]?.sector ?? "kirana";
+
+      const billRes = await client.query<BillDetailRow>(
+        `SELECT b.id, b.shop_id, b.supplier_id,
+                s.name AS supplier_name, s.gstin AS supplier_gstin,
+                b.number, b.bill_date::text,
+                b.taxable::text, b.cgst::text, b.sgst::text, b.igst::text,
+                b.other::text, b.round_off::text, b.total::text,
+                b.status, b.blur_warning, b.duplicate_of_bill_id,
+                b.error_code, b.error_message, b.created_by,
+                b.approved_by, b.approved_at::text,
+                b.created_at::text, b.updated_at::text
+         FROM bills b
+         LEFT JOIN suppliers s ON s.id = b.supplier_id AND s.shop_id = b.shop_id
+         WHERE b.id = $1
+         FOR UPDATE OF b`,
+        [billId]
+      );
+      if (billRes.rowCount === 0) return { kind: "not_found" as const };
+      const current = billRes.rows[0];
+
+      if (current.status !== "needs_review") {
+        return { kind: "invalid_status" as const, status: current.status };
+      }
+
+      if (!sameTimestamp(current.updated_at, input.expectedUpdatedAt)) {
+        return { kind: "stale" as const };
+      }
+
+      const nextSupplierName =
+        input.supplierName !== undefined ? input.supplierName : current.supplier_name;
+      const nextSupplierGstin =
+        input.supplierGstin !== undefined
+          ? input.supplierGstin?.trim().toUpperCase() || null
+          : current.supplier_gstin;
+
+      let nextSupplierId = current.supplier_id;
+      if (input.supplierName !== undefined || input.supplierGstin !== undefined) {
+        nextSupplierId = await resolveOrCreateSupplier(
+          client,
+          shopId,
+          nextSupplierName,
+          nextSupplierGstin
+        );
+      }
+
+      const nextHeader = {
+        number: input.number !== undefined ? input.number : current.number,
+        bill_date: input.billDate !== undefined ? input.billDate : current.bill_date,
+        taxable: input.taxable !== undefined ? input.taxable : current.taxable,
+        cgst: input.cgst !== undefined ? input.cgst : current.cgst,
+        sgst: input.sgst !== undefined ? input.sgst : current.sgst,
+        igst: input.igst !== undefined ? input.igst : current.igst,
+        other: input.other !== undefined ? input.other : current.other,
+        round_off: input.roundOff !== undefined ? input.roundOff : current.round_off,
+        total: input.total !== undefined ? input.total : current.total,
+      };
+
+      const correctionPairs: Array<[string, string | null, string | null]> = [
+        ["supplier_name", current.supplier_name, nextSupplierName ?? null],
+        ["supplier_gstin", current.supplier_gstin, nextSupplierGstin ?? null],
+        ["number", current.number, nextHeader.number],
+        ["bill_date", current.bill_date, nextHeader.bill_date],
+        ["taxable", current.taxable, nextHeader.taxable],
+        ["cgst", current.cgst, nextHeader.cgst],
+        ["sgst", current.sgst, nextHeader.sgst],
+        ["igst", current.igst, nextHeader.igst],
+        ["other", current.other, nextHeader.other],
+        ["round_off", current.round_off, nextHeader.round_off],
+        ["total", current.total, nextHeader.total],
+      ];
+
+      for (const [field, oldVal, newVal] of correctionPairs) {
+        if (!sameFieldValue(field, oldVal, newVal)) {
+          await client.query(
+            `INSERT INTO corrections (shop_id, bill_id, field, old_value, new_value, user_id)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [shopId, billId, field, oldVal ?? null, newVal ?? null, userId]
+          );
+        }
+      }
+
+      const existingItemsRes = await client.query<LineItemRow>(
+        `SELECT id, row_index, product_id, raw_name,
+                quantity::text, free_quantity::text, unit, base_quantity::text,
+                rate::text, discount::text, tax_rate::text, tax_amount::text,
+                amount::text, batch, expiry::text, boxes, metadata
+         FROM line_items
+         WHERE bill_id = $1
+         ORDER BY row_index ASC`,
+        [billId]
+      );
+
+      let finalItems = existingItemsRes.rows;
+      if (input.lineItems !== undefined) {
+        const oldById = new Map(existingItemsRes.rows.map((r) => [r.id, r]));
+        const oldByIdx = new Map(
+          existingItemsRes.rows.map((r) => [r.row_index, r])
+        );
+        for (const item of input.lineItems) {
+          if (item.id && !oldById.has(item.id)) {
+            return { kind: "invalid_line_item_id" as const, lineItemId: item.id };
+          }
+        }
+        const resolvedItems = input.lineItems.map((item) =>
+          resolveLineItemForPatch(
+            item,
+            item.id ? oldById.get(item.id) : oldByIdx.get(item.rowIndex)
+          )
+        );
+        const itemCorrections = collectLineItemCorrections(
+          existingItemsRes.rows,
+          resolvedItems
+        );
+
+        for (const corr of itemCorrections) {
+          await client.query(
+            `INSERT INTO corrections (shop_id, bill_id, field, old_value, new_value, user_id)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [shopId, billId, corr.field, corr.oldValue, corr.newValue, userId]
+          );
+        }
+
+        const keptIds = resolvedItems
+          .map((item) => item.id)
+          .filter((id): id is string => id !== null);
+
+        if (keptIds.length === 0) {
+          await client.query("DELETE FROM line_items WHERE bill_id = $1", [billId]);
+        } else {
+          await client.query(
+            "DELETE FROM line_items WHERE bill_id = $1 AND NOT (id = ANY($2::uuid[]))",
+            [billId, keptIds]
+          );
+          // Shift kept rows out of 0..499 so reordering rows never hits (bill_id, row_index) unique conflict
+          await client.query(
+            "UPDATE line_items SET row_index = row_index + 1000000 WHERE bill_id = $1",
+            [billId]
+          );
+        }
+
+        for (const item of resolvedItems) {
+          if (item.id) {
+            await client.query(
+              `UPDATE line_items
+               SET row_index = $2,
+                   product_id = $3,
+                   raw_name = $4,
+                   quantity = $5,
+                   free_quantity = $6,
+                   unit = $7,
+                   base_quantity = $8,
+                   rate = $9,
+                   discount = $10,
+                   tax_rate = $11,
+                   tax_amount = $12,
+                   amount = $13,
+                   batch = $14,
+                   expiry = $15,
+                   boxes = $16,
+                   metadata = $17
+               WHERE id = $1 AND bill_id = $18`,
+              [
+                item.id,
+                item.row_index,
+                item.product_id,
+                item.raw_name,
+                item.quantity,
+                item.free_quantity,
+                item.unit,
+                item.base_quantity,
+                item.rate,
+                item.discount,
+                item.tax_rate,
+                item.tax_amount,
+                item.amount,
+                item.batch,
+                item.expiry,
+                item.boxes ? JSON.stringify(item.boxes) : null,
+                JSON.stringify(item.metadata),
+                billId,
+              ]
+            );
+          } else {
+            await client.query(
+              `INSERT INTO line_items (
+                 shop_id, bill_id, row_index, product_id, raw_name,
+                 quantity, free_quantity, unit, base_quantity, rate, discount,
+                 tax_rate, tax_amount, amount, batch, expiry, boxes, metadata
+               ) VALUES (
+                 $1, $2, $3, $4, $5,
+                 $6, $7, $8, $9, $10, $11,
+                 $12, $13, $14, $15, $16, $17, $18
+               )`,
+              [
+                shopId,
+                billId,
+                item.row_index,
+                item.product_id,
+                item.raw_name,
+                item.quantity,
+                item.free_quantity,
+                item.unit,
+                item.base_quantity,
+                item.rate,
+                item.discount,
+                item.tax_rate,
+                item.tax_amount,
+                item.amount,
+                item.batch,
+                item.expiry,
+                item.boxes ? JSON.stringify(item.boxes) : null,
+                JSON.stringify(item.metadata),
+              ]
+            );
+          }
+        }
+
+        const reloadedItems = await client.query<LineItemRow>(
+          `SELECT id, row_index, product_id, raw_name,
+                  quantity::text, free_quantity::text, unit, base_quantity::text,
+                  rate::text, discount::text, tax_rate::text, tax_amount::text,
+                  amount::text, batch, expiry::text, boxes, metadata
+           FROM line_items
+           WHERE bill_id = $1
+           ORDER BY row_index ASC`,
+          [billId]
+        );
+        finalItems = reloadedItems.rows;
+      }
+
+      await client.query(
+        `UPDATE bills
+         SET supplier_id = $2,
+             number = $3,
+             bill_date = $4,
+             taxable = $5,
+             cgst = $6,
+             sgst = $7,
+             igst = $8,
+             other = $9,
+             round_off = $10,
+             total = $11,
+             updated_at = now()
+         WHERE id = $1`,
+        [
+          billId,
+          nextSupplierId,
+          nextHeader.number,
+          nextHeader.bill_date,
+          nextHeader.taxable,
+          nextHeader.cgst,
+          nextHeader.sgst,
+          nextHeader.igst,
+          nextHeader.other,
+          nextHeader.round_off,
+          nextHeader.total,
+        ]
+      );
+
+      const updatedBillRes = await client.query<BillDetailRow>(
+        `SELECT b.id, b.shop_id, b.supplier_id,
+                s.name AS supplier_name, s.gstin AS supplier_gstin,
+                b.number, b.bill_date::text,
+                b.taxable::text, b.cgst::text, b.sgst::text, b.igst::text,
+                b.other::text, b.round_off::text, b.total::text,
+                b.status, b.blur_warning, b.duplicate_of_bill_id,
+                b.error_code, b.error_message, b.created_by,
+                b.approved_by, b.approved_at::text,
+                b.created_at::text, b.updated_at::text
+         FROM bills b
+         LEFT JOIN suppliers s ON s.id = b.supplier_id AND s.shop_id = b.shop_id
+         WHERE b.id = $1`,
+        [billId]
+      );
+      const updatedBill = updatedBillRes.rows[0];
+      const checksSummary = computeChecksForBill(sector, updatedBill, finalItems);
+      const possibleDuplicates = await loadPossibleDuplicates(client, updatedBill);
+
+      return {
+        kind: "ok" as const,
+        bill: updatedBill,
+        lineItems: finalItems,
+        checksSummary,
+        possibleDuplicates,
+      };
+    });
+
+    if (outcome.kind === "not_found") {
+      res.status(404).json({ error: "Bill not found" });
+      return;
+    }
+    if (outcome.kind === "invalid_status") {
+      res.status(409).json({
+        error: "INVALID_BILL_STATUS",
+        message: `Bill in status '${outcome.status}' cannot be edited`,
+      });
+      return;
+    }
+    if (outcome.kind === "stale") {
+      res.status(409).json({
+        error: "STALE_EDIT",
+        message: "This bill was updated by someone else. Reload before saving.",
+      });
+      return;
+    }
+    if (outcome.kind === "invalid_line_item_id") {
+      res.status(400).json({
+        error: "INVALID_LINE_ITEM_ID",
+        message: `Line item ${outcome.lineItemId} does not belong to this bill.`,
+      });
+      return;
+    }
+
+    res.json({
+      bill: outcome.bill,
+      lineItems: outcome.lineItems,
+      checksSummary: outcome.checksSummary,
+      possibleDuplicates: outcome.possibleDuplicates,
+    });
+  });
+
+  /**
+   * POST /v1/bills/:id/approve
+   * Approves a `needs_review` bill after recomputing consistency checks on the server.
+   * - Blocks overwriting newer edits (`expectedUpdatedAt` + `FOR UPDATE`).
+   * - In production, blocks mock results using `extraction_runs`.
+   * - Requires `confirmWarnings: true` if any check is fail, warning, or cannot_check.
+   */
+  router.post("/:id/approve", auth, async (req: Request, res: Response) => {
+    const idParsed = UuidParamSchema.safeParse(req.params.id);
+    if (!idParsed.success) {
+      res.status(400).json({ error: "Invalid bill id" });
+      return;
+    }
+
+    const bodyParsed = ApproveBillSchema.safeParse(req.body);
+    if (!bodyParsed.success) {
+      res.status(400).json({
+        error: "INVALID_PAYLOAD",
+        message: bodyParsed.error.issues[0]?.message ?? "expectedUpdatedAt is required",
+      });
+      return;
+    }
+
+    const billId = idParsed.data;
+    const { expectedUpdatedAt, confirmWarnings } = bodyParsed.data;
+    const { shopId, userId } = req.auth!;
+
+    const outcome = await withShopTransaction(deps.pool, shopId, async (client) => {
+      const shopRes = await client.query<{ sector: Sector }>(
+        "SELECT sector FROM shops WHERE id = $1",
+        [shopId]
+      );
+      const sector = shopRes.rows[0]?.sector ?? "kirana";
+
+      const billRes = await client.query<BillDetailRow>(
+        `SELECT b.id, b.shop_id, b.supplier_id,
+                s.name AS supplier_name, s.gstin AS supplier_gstin,
+                b.number, b.bill_date::text,
+                b.taxable::text, b.cgst::text, b.sgst::text, b.igst::text,
+                b.other::text, b.round_off::text, b.total::text,
+                b.status, b.blur_warning, b.duplicate_of_bill_id,
+                b.error_code, b.error_message, b.created_by,
+                b.approved_by, b.approved_at::text,
+                b.created_at::text, b.updated_at::text
+         FROM bills b
+         LEFT JOIN suppliers s ON s.id = b.supplier_id AND s.shop_id = b.shop_id
+         WHERE b.id = $1
+         FOR UPDATE OF b`,
+        [billId]
+      );
+      if (billRes.rowCount === 0) return { kind: "not_found" as const };
+      const current = billRes.rows[0];
+
+      if (current.status !== "needs_review") {
+        return { kind: "invalid_status" as const, status: current.status };
+      }
+
+      if (!sameTimestamp(current.updated_at, expectedUpdatedAt)) {
+        return { kind: "stale" as const };
+      }
+
+      const runsRes = await client.query<{
+        model: string;
+        status: string;
+        raw_output: { isMock?: boolean } | null;
+      }>(
+        "SELECT model, status, raw_output FROM extraction_runs WHERE bill_id = $1",
+        [billId]
+      );
+      const isMock = isBillMockFromRuns(runsRes.rows);
+      if (deps.config.nodeEnv === "production" && isMock) {
+        return { kind: "mock_blocked" as const };
+      }
+
+      const itemsRes = await client.query<
+        LineItemRow & {
+          product_name: string | null;
+          category_id: string | null;
+          category_name: string;
+          brand_name: string | null;
+        }
+      >(
+        `SELECT li.id, li.row_index, li.product_id, li.raw_name,
+                li.quantity::text, li.free_quantity::text, li.unit, li.base_quantity::text,
+                li.rate::text, li.discount::text, li.tax_rate::text, li.tax_amount::text,
+                li.amount::text, li.batch, li.expiry::text, li.boxes, li.metadata,
+                p.name AS product_name,
+                p.category_id,
+                COALESCE(c.name, 'Uncategorised') AS category_name,
+                b.name AS brand_name,
+                COALESCE(p.base_unit, li.metadata->>'normalizedBaseUnit') AS base_unit
+         FROM line_items li
+         LEFT JOIN products p ON p.id = li.product_id AND p.shop_id = li.shop_id
+         LEFT JOIN categories c ON c.id = p.category_id AND c.shop_id = p.shop_id
+         LEFT JOIN brands b ON b.id = p.brand_id AND b.shop_id = p.shop_id
+         WHERE li.bill_id = $1
+         ORDER BY li.row_index ASC`,
+        [billId]
+      );
+
+      const checksSummary = computeChecksForBill(sector, current, itemsRes.rows);
+      const needsConfirmation = checksSummary.checks.some(
+        (c) =>
+          c.status === "fail" ||
+          c.status === "warning" ||
+          c.status === "cannot_check"
+      );
+      if (needsConfirmation && !confirmWarnings) {
+        return { kind: "confirm_required" as const, checksSummary };
+      }
+
+      const approvedRes = await client.query<BillDetailRow>(
+        `UPDATE bills
+         SET status = 'approved',
+             approved_by = $2,
+             approved_at = now(),
+             updated_at = now()
+         WHERE id = $1
+         RETURNING id, shop_id, supplier_id,
+                   NULL::text AS supplier_name, NULL::text AS supplier_gstin,
+                   number, bill_date::text,
+                   taxable::text, cgst::text, sgst::text, igst::text,
+                   other::text, round_off::text, total::text,
+                   status, blur_warning, duplicate_of_bill_id,
+                   error_code, error_message, created_by,
+                   approved_by, approved_at::text,
+                   created_at::text, updated_at::text`,
+        [billId, userId]
+      );
+
+      return {
+        kind: "ok" as const,
+        bill: {
+          ...approvedRes.rows[0],
+          supplier_name: current.supplier_name,
+          supplier_gstin: current.supplier_gstin,
+        },
+        checksSummary,
+      };
+    });
+
+    if (outcome.kind === "not_found") {
+      res.status(404).json({ error: "Bill not found" });
+      return;
+    }
+    if (outcome.kind === "invalid_status") {
+      res.status(409).json({
+        error: "INVALID_BILL_STATUS",
+        message: `Bill in status '${outcome.status}' cannot be approved`,
+      });
+      return;
+    }
+    if (outcome.kind === "stale") {
+      res.status(409).json({
+        error: "STALE_EDIT",
+        message: "This bill was updated by someone else. Reload before approving.",
+      });
+      return;
+    }
+    if (outcome.kind === "mock_blocked") {
+      res.status(409).json({
+        error: "MOCK_APPROVAL_BLOCKED",
+        message: "Mock extraction results cannot be approved in production.",
+      });
+      return;
+    }
+    if (outcome.kind === "confirm_required") {
+      res.status(409).json({
+        error: "CONFIRMATION_REQUIRED",
+        message:
+          "This bill has check failures, warnings, or unchecked fields. Confirm to approve anyway.",
+        checksSummary: outcome.checksSummary,
+      });
+      return;
+    }
+
+    res.json({
+      bill: outcome.bill,
+      checksSummary: outcome.checksSummary,
+    });
+  });
+
+  /**
+   * POST /v1/bills/:id/match
+   * Runs exact-alias auto-matching + pg_trgm suggestions (+ mock suggestions in non-prod)
+   * on `needs_review` or `approved` bills without modifying any bill values or status.
+   */
+  router.post("/:id/match", auth, async (req: Request, res: Response) => {
+    const idParsed = UuidParamSchema.safeParse(req.params.id);
+    if (!idParsed.success) {
+      res.status(400).json({ error: "Invalid bill id" });
+      return;
+    }
+
+    const billId = idParsed.data;
+    const { shopId } = req.auth!;
+
+    const outcome = await withShopTransaction(deps.pool, shopId, async (client) => {
+      const billRes = await client.query<{
+        id: string;
+        supplier_id: string | null;
+        status: string;
+      }>("SELECT id, supplier_id, status FROM bills WHERE id = $1 FOR UPDATE", [
+        billId,
+      ]);
+      if (billRes.rowCount === 0) return { kind: "not_found" as const };
+      const bill = billRes.rows[0];
+      if (bill.status !== "needs_review" && bill.status !== "approved") {
+        return { kind: "invalid_status" as const, status: bill.status };
+      }
+
+      const outcomes = await matchBillLineItems(client, {
+        shopId,
+        billId,
+        supplierId: bill.supplier_id,
+        nodeEnv: deps.config.nodeEnv,
+      });
+
+      const itemsRes = await client.query(
+        `SELECT li.id, li.row_index, li.product_id, li.raw_name,
+                li.quantity::text, li.free_quantity::text, li.unit, li.base_quantity::text,
+                li.rate::text, li.discount::text, li.tax_rate::text, li.tax_amount::text,
+                li.amount::text, li.batch, li.expiry::text, li.boxes, li.metadata,
+                p.name AS product_name,
+                p.category_id,
+                COALESCE(c.name, 'Uncategorised') AS category_name,
+                b.name AS brand_name,
+                COALESCE(p.base_unit, li.metadata->>'normalizedBaseUnit') AS base_unit
+         FROM line_items li
+         LEFT JOIN products p ON p.id = li.product_id AND p.shop_id = li.shop_id
+         LEFT JOIN categories c ON c.id = p.category_id AND c.shop_id = p.shop_id
+         LEFT JOIN brands b ON b.id = p.brand_id AND b.shop_id = p.shop_id
+         WHERE li.bill_id = $1
+         ORDER BY li.row_index ASC`,
+        [billId]
+      );
+
+      return { kind: "ok" as const, outcomes, lineItems: itemsRes.rows };
+    });
+
+    if (outcome.kind === "not_found") {
+      res.status(404).json({ error: "Bill not found" });
+      return;
+    }
+    if (outcome.kind === "invalid_status") {
+      res.status(409).json({
+        error: "INVALID_BILL_STATUS",
+        message: `Bill in status '${outcome.status}' cannot be matched`,
+      });
+      return;
+    }
+
+    res.json({ outcomes: outcome.outcomes, lineItems: outcome.lineItems });
+  });
+
+  const ConfirmMatchSchema = z
+    .object({
+      productId: z.string().uuid().optional(),
+      newProduct: z
+        .object({
+          name: z.string().trim().min(1).max(200),
+          categoryId: z.string().uuid().nullable().optional(),
+          brandName: z.string().trim().min(1).max(120).nullable().optional(),
+          packSize: z
+            .string()
+            .trim()
+            .regex(/^\d+(?:\.\d{1,4})?$/)
+            .refine((v) => Number(v) > 0)
+            .nullable()
+            .optional(),
+          baseUnit: z.enum(["g", "ml", "pcs", "m"]).nullable().optional(),
+          boxToPiece: z
+            .string()
+            .trim()
+            .regex(/^\d+(?:\.\d{1,4})?$/)
+            .refine((v) => Number(v) > 0)
+            .nullable()
+            .optional(),
+        })
+        .optional(),
+      boxToPiece: z
+        .string()
+        .trim()
+        .regex(/^\d+(?:\.\d{1,4})?$/)
+        .refine((v) => Number(v) > 0)
+        .nullable()
+        .optional(),
+      saveAlias: z.boolean().optional().default(true),
+    })
+    .refine((d) => Boolean(d.productId) !== Boolean(d.newProduct), {
+      message: "Provide either productId or newProduct",
+    });
+
+  /**
+   * POST /v1/bills/:id/items/:itemId/confirm-match
+   * Confirms a product match (or creates a new product) on `needs_review` or `approved`
+   * bills without changing any bill values or status. Saves/replaces the supplier alias.
+   */
+  router.post(
+    "/:id/items/:itemId/confirm-match",
+    auth,
+    async (req: Request, res: Response) => {
+      const idOk = UuidParamSchema.safeParse(req.params.id);
+      const itemIdOk = UuidParamSchema.safeParse(req.params.itemId);
+      if (!idOk.success || !itemIdOk.success) {
+        res.status(400).json({ error: "Invalid bill or line item id" });
+        return;
+      }
+
+      const parsed = ConfirmMatchSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: "INVALID_PAYLOAD",
+          message: parsed.error.issues[0]?.message ?? "Invalid payload",
+        });
+        return;
+      }
+
+      const billId = idOk.data;
+      const itemId = itemIdOk.data;
+      const { shopId, userId } = req.auth!;
+      const body = parsed.data;
+
+      try {
+        const outcome = await withShopTransaction(
+          deps.pool,
+          shopId,
+          async (client) => {
+            const billRes = await client.query<{
+              id: string;
+              supplier_id: string | null;
+              status: string;
+            }>("SELECT id, supplier_id, status FROM bills WHERE id = $1", [
+              billId,
+            ]);
+            if (billRes.rowCount === 0) return { kind: "not_found" as const };
+            const bill = billRes.rows[0];
+            if (bill.status !== "needs_review" && bill.status !== "approved") {
+              return { kind: "invalid_status" as const, status: bill.status };
+            }
+
+            const lineRes = await client.query<{
+              id: string;
+              raw_name: string;
+              quantity: string | null;
+              free_quantity: string | null;
+              unit: string | null;
+              metadata: Record<string, unknown>;
+            }>(
+              `SELECT id, raw_name, quantity::text, free_quantity::text, unit, metadata
+               FROM line_items
+               WHERE id = $1 AND bill_id = $2
+               FOR UPDATE`,
+              [itemId, billId]
+            );
+            if (lineRes.rowCount === 0) return { kind: "not_found" as const };
+            const line = lineRes.rows[0];
+
+            let productId = body.productId ?? null;
+            let productPackSize: string | null = null;
+            let productBaseUnit: "g" | "ml" | "pcs" | "m" | null = null;
+            let productBoxToPiece: string | null = null;
+
+            if (body.newProduct) {
+              const np = body.newProduct;
+              const extracted = extractPackFromName(np.name);
+              const normName =
+                extracted.normalizedName || normalizeItemText(np.name);
+              const pSize =
+                np.packSize !== undefined ? np.packSize : extracted.packSize;
+              const bUnit =
+                np.baseUnit !== undefined ? np.baseUnit : extracted.baseUnit;
+              let brandId: string | null = null;
+              if (np.brandName) {
+                const brandNorm = normalizeItemText(np.brandName);
+                const bExisting = await client.query<{ id: string }>(
+                  "SELECT id FROM brands WHERE shop_id = $1 AND normalized_name = $2 LIMIT 1",
+                  [shopId, brandNorm]
+                );
+                if (bExisting.rowCount && bExisting.rowCount > 0) {
+                  brandId = bExisting.rows[0].id;
+                } else {
+                  const bIns = await client.query<{ id: string }>(
+                    "INSERT INTO brands (shop_id, name, normalized_name) VALUES ($1, $2, $3) RETURNING id",
+                    [shopId, np.brandName.trim(), brandNorm]
+                  );
+                  brandId = bIns.rows[0].id;
+                }
+              }
+
+              const createdProd = await client.query<{
+                id: string;
+                pack_size: string | null;
+                base_unit: "g" | "ml" | "pcs" | "m" | null;
+                box_to_piece: string | null;
+              }>(
+                `INSERT INTO products (
+                   shop_id, category_id, brand_id, name, normalized_name,
+                   pack_size, base_unit, box_to_piece
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                 RETURNING id, pack_size::text, base_unit, box_to_piece::text`,
+                [
+                  shopId,
+                  np.categoryId ?? null,
+                  brandId,
+                  np.name,
+                  normName,
+                  pSize ?? null,
+                  bUnit ?? null,
+                  body.boxToPiece ?? np.boxToPiece ?? null,
+                ]
+              );
+              productId = createdProd.rows[0].id;
+              productPackSize = createdProd.rows[0].pack_size;
+              productBaseUnit = createdProd.rows[0].base_unit;
+              productBoxToPiece = createdProd.rows[0].box_to_piece;
+            } else if (productId) {
+              const pRes = await client.query<{
+                id: string;
+                pack_size: string | null;
+                base_unit: "g" | "ml" | "pcs" | "m" | null;
+                box_to_piece: string | null;
+              }>(
+                "SELECT id, pack_size::text, base_unit, box_to_piece::text FROM products WHERE id = $1",
+                [productId]
+              );
+              if (pRes.rowCount === 0) {
+                return { kind: "product_not_found" as const };
+              }
+              productPackSize = pRes.rows[0].pack_size;
+              productBaseUnit = pRes.rows[0].base_unit;
+              productBoxToPiece = pRes.rows[0].box_to_piece;
+
+              if (body.boxToPiece !== undefined && body.boxToPiece !== null) {
+                await client.query(
+                  "UPDATE products SET box_to_piece = $2, updated_at = now() WHERE id = $1",
+                  [productId, body.boxToPiece]
+                );
+                productBoxToPiece = body.boxToPiece;
+              }
+            }
+
+            const lineExtracted = extractPackFromName(line.raw_name);
+            const effectivePack = lineExtracted.packSize ?? productPackSize;
+            const effectiveUnit =
+              lineExtracted.baseUnit ??
+              productBaseUnit ??
+              (line.unit ? (normalizeUnitAndSize(1, line.unit)?.baseUnit ?? null) : null);
+
+            const baseQuantity = computeBaseQuantity({
+              quantity: line.quantity,
+              freeQuantity: line.free_quantity,
+              unit: line.unit,
+              packSize: effectivePack,
+              baseUnit: effectiveUnit,
+              boxToPiece: productBoxToPiece,
+            });
+
+            if (body.saveAlias && lineExtracted.normalizedName) {
+              await client.query(
+                `INSERT INTO product_aliases (
+                   shop_id, supplier_id, product_id, alias, normalized_alias,
+                   pack_size, base_unit, created_by
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                 ON CONFLICT (
+                   shop_id,
+                   COALESCE(supplier_id, '00000000-0000-0000-0000-000000000000'::uuid),
+                   normalized_alias,
+                   COALESCE(pack_size, -1),
+                   COALESCE(base_unit, '')
+                 ) DO UPDATE SET
+                   product_id = EXCLUDED.product_id,
+                   alias = EXCLUDED.alias,
+                   updated_at = now()`,
+                [
+                  shopId,
+                  bill.supplier_id,
+                  productId,
+                  line.raw_name,
+                  lineExtracted.normalizedName,
+                  effectivePack,
+                  effectiveUnit,
+                  userId,
+                ]
+              );
+            }
+
+            const nextMeta = {
+              ...line.metadata,
+              matchStatus: "matched",
+              matchedBy: "user",
+              matchConfidence: 1,
+              suggestions: [],
+              mockSuggestion: null,
+            };
+
+            await client.query(
+              `UPDATE line_items
+               SET product_id = $2,
+                   base_quantity = $3,
+                   metadata = $4
+               WHERE id = $1`,
+              [line.id, productId, baseQuantity, JSON.stringify(nextMeta)]
+            );
+
+            const updatedLineRes = await client.query(
+              `SELECT li.id, li.row_index, li.product_id, li.raw_name,
+                      li.quantity::text, li.free_quantity::text, li.unit, li.base_quantity::text,
+                      li.rate::text, li.discount::text, li.tax_rate::text, li.tax_amount::text,
+                      li.amount::text, li.batch, li.expiry::text, li.boxes, li.metadata,
+                      p.name AS product_name,
+                      p.category_id,
+                      COALESCE(c.name, 'Uncategorised') AS category_name,
+                      b.name AS brand_name,
+                      COALESCE(p.base_unit, li.metadata->>'normalizedBaseUnit') AS base_unit
+               FROM line_items li
+               LEFT JOIN products p ON p.id = li.product_id AND p.shop_id = li.shop_id
+               LEFT JOIN categories c ON c.id = p.category_id AND c.shop_id = p.shop_id
+               LEFT JOIN brands b ON b.id = p.brand_id AND b.shop_id = p.shop_id
+               WHERE li.id = $1`,
+              [line.id]
+            );
+
+            return { kind: "ok" as const, lineItem: updatedLineRes.rows[0] };
+          }
+        );
+
+        if (outcome.kind === "not_found") {
+          res.status(404).json({ error: "Bill or line item not found" });
+          return;
+        }
+        if (outcome.kind === "product_not_found") {
+          res.status(404).json({ error: "Product not found" });
+          return;
+        }
+        if (outcome.kind === "invalid_status") {
+          res.status(409).json({
+            error: "INVALID_BILL_STATUS",
+            message: `Bill in status '${outcome.status}' cannot be matched`,
+          });
+          return;
+        }
+
+        res.json({ lineItem: outcome.lineItem });
+      } catch (err: unknown) {
+        const pgErr = err as { code?: string };
+        if (pgErr?.code === "23503") {
+          res.status(400).json({ error: "INVALID_REFERENCE", message: "Invalid category or brand" });
+          return;
+        }
+        throw err;
+      }
+    }
+  );
 
   return router;
 }
