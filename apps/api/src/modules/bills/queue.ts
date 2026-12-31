@@ -18,12 +18,17 @@ export interface BillJobQueue {
  * Uses deterministic jobId `<shopId>-<billId>` so duplicate enqueues are idempotent.
  */
 export class BullMqBillJobQueue implements BillJobQueue {
+  readonly queueName: string;
   private readonly connection: Redis;
   private readonly queue: Queue<ExtractBillJobData>;
 
-  constructor(redisUrl: string) {
+  constructor(
+    redisUrl: string,
+    queueName: string = process.env.EXTRACT_BILL_QUEUE_NAME || EXTRACT_BILL_QUEUE_NAME
+  ) {
+    this.queueName = queueName;
     this.connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
-    this.queue = new Queue<ExtractBillJobData>(EXTRACT_BILL_QUEUE_NAME, {
+    this.queue = new Queue<ExtractBillJobData>(this.queueName, {
       connection: this.connection,
       defaultJobOptions: {
         attempts: 3,

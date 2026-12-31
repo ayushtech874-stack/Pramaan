@@ -90,3 +90,6 @@ flowchart LR
 4. **Pending-migration startup guard (`009_schema_migrations_read_grant.sql`, `packages/shared/src/migrations.ts`, `server.ts`, `worker/src/index.ts`):**
    - Added migration `009` granting read-only `SELECT` on `schema_migrations` to `pramaan_app`.
    - Shared `assertNoPendingMigrations(pool, migrationsDir, serviceName)` runs at API and worker startup: if any `.sql` file in `apps/api/migrations` is unapplied (or `schema_migrations` is missing/unreadable), startup refuses with exit code `1` and prints `node --env-file=.env --import tsx apps/api/src/db/migrate.ts` without auto-applying anything.
+5. **Isolated test queue names (`apps/api/src/modules/bills/queue.ts`, `apps/worker/src/config.ts` & `index.ts`, `worker-sweeper.test.ts`):**
+   - Parameterized `BullMqBillJobQueue(redisUrl, queueName)` and added `EXTRACT_BILL_QUEUE_NAME` env config on the worker (default `"extract-bill"`).
+   - Worker integration tests now use unique `extract-bill-test-<uuid>` queue names and obliterate their temporary queue on cleanup, so a running dev worker on `"extract-bill"` cannot consume test jobs.

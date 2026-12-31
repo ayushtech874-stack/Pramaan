@@ -6,6 +6,7 @@ const WorkerEnvSchema = z.object({
     .default("development"),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   REDIS_URL: z.string().min(1).default("redis://localhost:6379"),
+  EXTRACT_BILL_QUEUE_NAME: z.string().min(1).default("extract-bill"),
   S3_ENDPOINT: z.string().url().default("http://localhost:9000"),
   S3_REGION: z.string().min(1).default("us-east-1"),
   S3_BUCKET: z.string().min(1).default("pramaan-bills"),

@@ -52,12 +52,12 @@ async function main() {
     limiter: new RedisDailyCallLimiter(queueConn),
   };
 
-  const queue = new Queue<ExtractBillJobData>("extract-bill", {
+  const queue = new Queue<ExtractBillJobData>(env.EXTRACT_BILL_QUEUE_NAME, {
     connection: queueConn,
   });
 
   const worker = new Worker<ExtractBillJobData>(
-    "extract-bill",
+    env.EXTRACT_BILL_QUEUE_NAME,
     async (job) => {
       return processExtractBillJob({ pool, storage, data: job.data, geminiGate });
     },
@@ -77,7 +77,7 @@ async function main() {
   }, 60_000);
 
   console.log(
-    `Pramaan worker listening on queue 'extract-bill' (${
+    `Pramaan worker listening on queue '${env.EXTRACT_BILL_QUEUE_NAME}' (${
       isLiveGeminiPermitted(geminiGate)
         ? `synthetic-allowlist Gemini demo mode: ${geminiGate.model}, cap ${geminiGate.dailyCallCap}/day`
         : "MOCK mode"

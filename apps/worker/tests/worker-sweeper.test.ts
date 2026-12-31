@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
@@ -71,6 +72,8 @@ async function makeSharpPng(seed = 6): Promise<Buffer> {
 }
 
 describe("Phase 3(c): Worker (Mock Only), Retry, Stuck Recovery, Sweeper & Orphan Check", () => {
+  const testQueueName = `extract-bill-test-${crypto.randomUUID().slice(0, 8)}`;
+
   let adminPool: pg.Pool;
   let appPool: pg.Pool;
   let sweeperPool: pg.Pool;
@@ -123,11 +126,11 @@ describe("Phase 3(c): Worker (Mock Only), Retry, Stuck Recovery, Sweeper & Orpha
       secretAccessKey: S3_SECRET_KEY,
     });
 
-    jobQueue = new BullMqBillJobQueue(REDIS_URL);
+    jobQueue = new BullMqBillJobQueue(REDIS_URL, testQueueName);
     workerConn = new Redis(REDIS_URL, { maxRetriesPerRequest: null });
 
     bullWorker = new Worker<ExtractBillJobData>(
-      "extract-bill",
+      testQueueName,
       async (job) => {
         return processExtractBillJob({
           pool: appPool,
@@ -206,8 +209,17 @@ describe("Phase 3(c): Worker (Mock Only), Retry, Stuck Recovery, Sweeper & Orpha
         server.close((err) => (err ? reject(err) : resolve()));
       });
     }
-    await bullWorker?.close();
-    await workerConn?.quit();
+    if (bullWorker) {
+      await bullWorker.close();
+      await workerConn?.quit();
+      const cleanupConn = new Redis(REDIS_URL, { maxRetriesPerRequest: null });
+      const cleanupQueue = new Queue<ExtractBillJobData>(testQueueName, {
+        connection: cleanupConn,
+      });
+      await cleanupQueue.obliterate({ force: true }).catch(() => undefined);
+      await cleanupQueue.close();
+      await cleanupConn.quit();
+    }
     await jobQueue?.close();
     await workerStorage?.close();
     await apiStorage?.close();
@@ -492,7 +504,7 @@ describe("Phase 3(c): Worker (Mock Only), Retry, Stuck Recovery, Sweeper & Orpha
     });
 
     const realQueueConn = new Redis(REDIS_URL, { maxRetriesPerRequest: null });
-    const realQueue = new Queue<ExtractBillJobData>("extract-bill", {
+    const realQueue = new Queue<ExtractBillJobData>(testQueueName, {
       connection: realQueueConn,
     });
     try {
@@ -1088,4 +1100,53 @@ describe("Phase 3(c): Worker (Mock Only), Retry, Stuck Recovery, Sweeper & Orpha
     });
     expect(dupRun.isMock).toBe(false);
   }, 15_000);
+
+  it("isolates test queue names so a running dev worker on 'extract-bill' cannot consume test jobs", async () => {
+    expect(jobQueue.queueName).toBe(testQueueName);
+    expect(jobQueue.queueName).not.toBe("extract-bill");
+
+    const devWorkerConn = new Redis(REDIS_URL, { maxRetriesPerRequest: null });
+    let devWorkerConsumed = 0;
+    const simulatedDevWorker = new Worker<ExtractBillJobData>(
+      "extract-bill",
+      async () => {
+        devWorkerConsumed += 1;
+        throw new Error("Dev worker should never receive test jobs");
+      },
+      { connection: devWorkerConn, concurrency: 1 }
+    );
+
+    try {
+      const png = await makeSharpPng(9);
+      const form = new FormData();
+      form.append(
+        "files",
+        new Blob([Uint8Array.from(png)], { type: "image/png" }),
+        "isolated-queue.png"
+      );
+      const up = await fetch(`${baseUrl}/v1/bills`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: form,
+      });
+      expect(up.status).toBe(201);
+      const billId = ((await up.json()) as { bill: { id: string } }).bill.id;
+
+      let status = "";
+      for (let i = 0; i < 40; i += 1) {
+        const d = await fetch(`${baseUrl}/v1/bills/${billId}`, {
+          headers: { Authorization: `Bearer ${tokenA}` },
+        });
+        status = ((await d.json()) as { bill: { status: string } }).bill.status;
+        if (status === "needs_review") break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+
+      expect(status).toBe("needs_review");
+      expect(devWorkerConsumed).toBe(0);
+    } finally {
+      await simulatedDevWorker.close();
+      await devWorkerConn.quit();
+    }
+  });
 });

@@ -1,8 +1,8 @@
 # Pramaan — Progress Tracker
 
 ## Current Phase
-**Phase 7 — Step 7(b) + blur fix, full bill view, item/ZIP exports & startup migration guard complete**
-*(Phase 0–4 closed; Phase 5–6 built & verified; Phase 7(a) & 7(b) committed & pushed (`c5e5d88`); live synthetic smoke test + Excel/UI check passed on `syn-kirana-017.png`; Phase 2 real bills and `gemini-3.8-flash` pending)*
+**Phase 7 — Step 7(b) + blur fix, full bill view, item/ZIP exports, startup migration guard & isolated test queues complete**
+*(Phase 0–4 closed; Phase 5–6 built & verified; Phase 7(a) & 7(b) + startup migration guard pushed (`cd64cb4`); live synthetic smoke test + Excel/UI check passed on `syn-kirana-017.png`; Phase 2 real bills and `gemini-3.8-flash` pending)*
 
 ## Done
 - **Phase 0:** Rules (`AGENTS.md`, `CLAUDE.md`), `docs/spec.md`, `docs/PROGRESS.md`, `docs/CHECKLIST.md`, `docs/journal/`.
