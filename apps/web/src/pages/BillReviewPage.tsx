@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { useAuth } from "../components/AuthContext";
 import { apiFetch } from "../lib/auth";
 import {
+  displayOrDash,
   findLineDetailById,
   formatBaseQuantityWithUnit,
   getBillOriginBanner,
@@ -40,7 +42,10 @@ interface LineItemForm {
   rate: string;
   discount: string;
   taxRate: string;
+  taxAmount: string;
   amount: string;
+  batch: string;
+  expiry: string;
 }
 
 interface MatchSuggestion {
@@ -80,7 +85,10 @@ interface LineDetail {
   rate: string | null;
   discount: string | null;
   tax_rate: string | null;
+  tax_amount: string | null;
   amount: string | null;
+  batch: string | null;
+  expiry: string | null;
   metadata?: {
     matchStatus?: "matched" | "needs_confirmation" | "unmatched" | "needs_rematch";
     matchedBy?: string | null;
@@ -158,7 +166,9 @@ function checkIcon(status: CheckItem["status"]): string {
 
 export function BillReviewPage() {
   const { id } = useParams<{ id: string }>();
+  const { user } = useAuth();
   const [data, setData] = useState<BillDetailResponse | null>(null);
+  const [downloadingCsv, setDownloadingCsv] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [staleConflict, setStaleConflict] = useState(false);
@@ -217,7 +227,10 @@ export function BillReviewPage() {
         rate: li.rate ?? "",
         discount: li.discount ?? "",
         taxRate: li.tax_rate ?? "",
+        taxAmount: li.tax_amount ?? "",
         amount: li.amount ?? "",
+        batch: li.batch ?? "",
+        expiry: li.expiry ?? "",
       }))
     );
   }, []);
@@ -385,7 +398,10 @@ export function BillReviewPage() {
             rate: it.rate.trim() || null,
             discount: it.discount.trim() || null,
             taxRate: it.taxRate.trim() || null,
+            taxAmount: it.taxAmount.trim() || null,
             amount: it.amount.trim() || null,
+            batch: it.batch.trim() || null,
+            expiry: it.expiry.trim() || null,
           })),
         }),
       });
@@ -523,6 +539,36 @@ export function BillReviewPage() {
     items
   );
 
+  async function handleDownloadCsv() {
+    if (!id) return;
+    setDownloadingCsv(true);
+    setError(null);
+    try {
+      const res = await apiFetch(`/v1/bills/${id}/export.csv`);
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(errJson.error ?? "CSV download failed");
+        return;
+      }
+      const disposition = res.headers.get("Content-Disposition") ?? "";
+      const match = /filename="([^"]+)"/.exec(disposition);
+      const filename = match?.[1] ?? `bill-${id.slice(0, 8)}.csv`;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setError("Network error during CSV download.");
+    } finally {
+      setDownloadingCsv(false);
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -532,15 +578,28 @@ export function BillReviewPage() {
         >
           <span>← Back to bills</span>
         </Link>
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
-            data.bill.status === "approved"
-              ? "border-green-300 bg-green-50 text-green-900"
-              : "border-amber-300 bg-amber-50 text-amber-950"
-          }`}
-        >
-          <span>{data.bill.status === "approved" ? "✅ Approved" : "⚠️ Needs review"}</span>
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {user?.role === "owner" && (
+            <button
+              type="button"
+              disabled={downloadingCsv}
+              onClick={() => void handleDownloadCsv()}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-green-900 bg-white px-3 py-1.5 text-xs font-semibold text-green-900 hover:bg-green-50 disabled:opacity-50"
+            >
+              <span aria-hidden="true">⬇️</span>
+              <span>{downloadingCsv ? "Downloading..." : "Download CSV"}</span>
+            </button>
+          )}
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
+              data.bill.status === "approved"
+                ? "border-green-300 bg-green-50 text-green-900"
+                : "border-amber-300 bg-amber-50 text-amber-950"
+            }`}
+          >
+            <span>{data.bill.status === "approved" ? "✅ Approved" : "⚠️ Needs review"}</span>
+          </span>
+        </div>
       </div>
 
       {(() => {
@@ -706,125 +765,160 @@ export function BillReviewPage() {
           {/* Header & totals form */}
           <div className="space-y-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
             <h2 className="text-base font-bold text-gray-900">Bill details</h2>
+            {!editable ? (
+              <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {[
+                  ["Supplier name", data.bill.supplier_name],
+                  ["Supplier GSTIN", data.bill.supplier_gstin],
+                  ["Bill number", data.bill.number],
+                  ["Bill date", data.bill.bill_date],
+                  ["Taxable (₹)", data.bill.taxable],
+                  ["CGST (₹)", data.bill.cgst],
+                  ["SGST (₹)", data.bill.sgst],
+                  ["IGST (₹)", data.bill.igst],
+                  ["Other charges (₹)", data.bill.other],
+                  ["Round-off (₹)", data.bill.round_off],
+                  ["Grand Total (₹)", data.bill.total],
+                ].map(([label, val]) => (
+                  <div
+                    key={label}
+                    className={`rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 ${
+                      label === "Grand Total (₹)" ? "sm:col-span-2" : ""
+                    }`}
+                  >
+                    <dt className="text-xs font-medium text-gray-600">{label}</dt>
+                    <dd
+                      className={`mt-0.5 text-sm text-gray-900 ${
+                        label === "Grand Total (₹)" ? "text-base font-bold" : "font-medium"
+                      }`}
+                    >
+                      {displayOrDash(val)}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="text-xs font-medium text-gray-700">
                 Supplier name
                 <input
                   type="text"
-                  disabled={!editable}
                   value={supplierName}
+                  placeholder="-"
                   onChange={(e) => setSupplierName(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900 disabled:bg-gray-100"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900"
                 />
               </label>
               <label className="text-xs font-medium text-gray-700">
                 Supplier GSTIN
                 <input
                   type="text"
-                  disabled={!editable}
                   value={supplierGstin}
+                  placeholder="-"
                   onChange={(e) => setSupplierGstin(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm uppercase text-gray-900 disabled:bg-gray-100"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm uppercase text-gray-900"
                 />
               </label>
               <label className="text-xs font-medium text-gray-700">
                 Bill number
                 <input
                   type="text"
-                  disabled={!editable}
                   value={billNumber}
+                  placeholder="-"
                   onChange={(e) => setBillNumber(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900 disabled:bg-gray-100"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900"
                 />
               </label>
               <label className="text-xs font-medium text-gray-700">
                 Bill date (YYYY-MM-DD)
                 <input
                   type="text"
-                  disabled={!editable}
                   value={billDate}
                   onChange={(e) => setBillDate(e.target.value)}
-                  placeholder="2026-12-30"
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900 disabled:bg-gray-100"
+                  placeholder="-"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900"
                 />
               </label>
               <label className="text-xs font-medium text-gray-700">
                 Taxable (₹)
                 <input
                   type="text"
-                  disabled={!editable}
                   value={taxable}
+                  placeholder="-"
                   onChange={(e) => setTaxable(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900 disabled:bg-gray-100"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900"
                 />
               </label>
               <label className="text-xs font-medium text-gray-700">
                 CGST (₹)
                 <input
                   type="text"
-                  disabled={!editable}
                   value={cgst}
+                  placeholder="-"
                   onChange={(e) => setCgst(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900 disabled:bg-gray-100"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900"
                 />
               </label>
               <label className="text-xs font-medium text-gray-700">
                 SGST (₹)
                 <input
                   type="text"
-                  disabled={!editable}
                   value={sgst}
+                  placeholder="-"
                   onChange={(e) => setSgst(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900 disabled:bg-gray-100"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900"
                 />
               </label>
               <label className="text-xs font-medium text-gray-700">
                 IGST (₹)
                 <input
                   type="text"
-                  disabled={!editable}
                   value={igst}
+                  placeholder="-"
                   onChange={(e) => setIgst(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900 disabled:bg-gray-100"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900"
                 />
               </label>
               <label className="text-xs font-medium text-gray-700">
                 Other charges (₹)
                 <input
                   type="text"
-                  disabled={!editable}
                   value={other}
+                  placeholder="-"
                   onChange={(e) => setOther(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900 disabled:bg-gray-100"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900"
                 />
               </label>
               <label className="text-xs font-medium text-gray-700">
                 Round-off (₹)
                 <input
                   type="text"
-                  disabled={!editable}
                   value={roundOff}
+                  placeholder="-"
                   onChange={(e) => setRoundOff(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900 disabled:bg-gray-100"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-sm text-gray-900"
                 />
               </label>
               <label className="text-xs font-medium text-gray-700 sm:col-span-2">
                 Grand Total (₹)
                 <input
                   type="text"
-                  disabled={!editable}
                   value={total}
+                  placeholder="-"
                   onChange={(e) => setTotal(e.target.value)}
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-base font-semibold text-gray-900 disabled:bg-gray-100"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 px-3 text-base font-semibold text-gray-900"
                 />
               </label>
             </div>
+            )}
           </div>
 
           {/* Line items */}
           <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-gray-900">Line items</h2>
+              <h2 className="text-base font-bold text-gray-900">
+                Line items ({items.length})
+              </h2>
               {(data.bill.status === "needs_review" || data.bill.status === "approved") && (
                 <button
                   type="button"
@@ -1066,72 +1160,227 @@ export function BillReviewPage() {
                   </div>
                 )}
 
-                <input
-                  type="text"
-                  disabled={!editable}
-                  value={it.rawName}
-                  onChange={(e) =>
-                    setItems((prev) =>
-                      prev.map((p, i) =>
-                        i === idx ? { ...p, rawName: e.target.value } : p
-                      )
-                    )
-                  }
-                  className="min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-900 disabled:bg-gray-100"
-                />
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="text-xs text-gray-600">
-                    Qty
+                {!editable ? (
+                  <div className="space-y-2 rounded-lg border border-gray-200 bg-white p-3">
+                    <p className="text-sm font-semibold text-gray-900">
+                      #{it.rowIndex + 1} · {displayOrDash(it.rawName)}
+                    </p>
+                    <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs sm:grid-cols-3">
+                      {[
+                        ["Qty", detailLine?.quantity],
+                        ["Free qty", detailLine?.free_quantity],
+                        ["Unit", detailLine?.unit],
+                        ["Rate (₹)", detailLine?.rate],
+                        ["Discount", detailLine?.discount],
+                        ["Tax rate (%)", detailLine?.tax_rate],
+                        ["Tax amount (₹)", detailLine?.tax_amount],
+                        ["Amount (₹)", detailLine?.amount],
+                        ["Batch", detailLine?.batch],
+                        ["Expiry", detailLine?.expiry],
+                        ["Product", detailLine?.product_name],
+                        ["Category", detailLine?.category_name],
+                      ].map(([lbl, v]) => (
+                        <div key={lbl}>
+                          <dt className="text-gray-500">{lbl}</dt>
+                          <dd className="font-medium text-gray-900">
+                            {displayOrDash(v)}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                ) : (
+                  <>
                     <input
                       type="text"
-                      disabled={!editable}
-                      value={it.quantity}
+                      value={it.rawName}
+                      placeholder="-"
                       onChange={(e) =>
                         setItems((prev) =>
                           prev.map((p, i) =>
-                            i === idx ? { ...p, quantity: e.target.value } : p
+                            i === idx ? { ...p, rawName: e.target.value } : p
                           )
                         )
                       }
-                      className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm disabled:bg-gray-100"
+                      className="min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-900"
                     />
-                  </label>
-                  <label className="text-xs text-gray-600">
-                    Rate (₹)
-                    <input
-                      type="text"
-                      disabled={!editable}
-                      value={it.rate}
-                      onChange={(e) =>
-                        setItems((prev) =>
-                          prev.map((p, i) =>
-                            i === idx ? { ...p, rate: e.target.value } : p
-                          )
-                        )
-                      }
-                      className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm disabled:bg-gray-100"
-                    />
-                  </label>
-                  <label className="text-xs text-gray-600">
-                    Amount (₹)
-                    <input
-                      type="text"
-                      disabled={!editable}
-                      value={it.amount}
-                      onChange={(e) =>
-                        setItems((prev) =>
-                          prev.map((p, i) =>
-                            i === idx ? { ...p, amount: e.target.value } : p
-                          )
-                        )
-                      }
-                      className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm font-semibold disabled:bg-gray-100"
-                    />
-                  </label>
-                </div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      <label className="text-xs text-gray-600">
+                        Qty
+                        <input
+                          type="text"
+                          value={it.quantity}
+                          placeholder="-"
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, quantity: e.target.value } : p
+                              )
+                            )
+                          }
+                          className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm"
+                        />
+                      </label>
+                      <label className="text-xs text-gray-600">
+                        Free qty
+                        <input
+                          type="text"
+                          value={it.freeQuantity}
+                          placeholder="-"
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, freeQuantity: e.target.value } : p
+                              )
+                            )
+                          }
+                          className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm"
+                        />
+                      </label>
+                      <label className="text-xs text-gray-600">
+                        Unit
+                        <input
+                          type="text"
+                          value={it.unit}
+                          placeholder="-"
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, unit: e.target.value } : p
+                              )
+                            )
+                          }
+                          className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm"
+                        />
+                      </label>
+                      <label className="text-xs text-gray-600">
+                        Rate (₹)
+                        <input
+                          type="text"
+                          value={it.rate}
+                          placeholder="-"
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, rate: e.target.value } : p
+                              )
+                            )
+                          }
+                          className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm"
+                        />
+                      </label>
+                      <label className="text-xs text-gray-600">
+                        Discount
+                        <input
+                          type="text"
+                          value={it.discount}
+                          placeholder="-"
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, discount: e.target.value } : p
+                              )
+                            )
+                          }
+                          className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm"
+                        />
+                      </label>
+                      <label className="text-xs text-gray-600">
+                        Tax rate (%)
+                        <input
+                          type="text"
+                          value={it.taxRate}
+                          placeholder="-"
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, taxRate: e.target.value } : p
+                              )
+                            )
+                          }
+                          className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm"
+                        />
+                      </label>
+                      <label className="text-xs text-gray-600">
+                        Tax amount (₹)
+                        <input
+                          type="text"
+                          value={it.taxAmount}
+                          placeholder="-"
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, taxAmount: e.target.value } : p
+                              )
+                            )
+                          }
+                          className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm"
+                        />
+                      </label>
+                      <label className="text-xs text-gray-600">
+                        Amount (₹)
+                        <input
+                          type="text"
+                          value={it.amount}
+                          placeholder="-"
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, amount: e.target.value } : p
+                              )
+                            )
+                          }
+                          className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm font-semibold"
+                        />
+                      </label>
+                      <label className="text-xs text-gray-600">
+                        Batch
+                        <input
+                          type="text"
+                          value={it.batch}
+                          placeholder="-"
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, batch: e.target.value } : p
+                              )
+                            )
+                          }
+                          className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm"
+                        />
+                      </label>
+                      <label className="text-xs text-gray-600">
+                        Expiry
+                        <input
+                          type="text"
+                          value={it.expiry}
+                          placeholder="-"
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((p, i) =>
+                                i === idx ? { ...p, expiry: e.target.value } : p
+                              )
+                            )
+                          }
+                          className="mt-1 min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-2 text-sm"
+                        />
+                      </label>
+                    </div>
+                    <p className="text-xs text-gray-600">
+                      Product: <span className="font-medium text-gray-900">{displayOrDash(detailLine?.product_name)}</span>
+                      {" · "}
+                      Category: <span className="font-medium text-gray-900">{displayOrDash(detailLine?.category_name)}</span>
+                    </p>
+                  </>
+                )}
               </div>
               );
             })}
+            {items.length === 0 && (
+              <p className="rounded-lg border border-dashed border-gray-300 p-4 text-center text-sm text-gray-600">
+                No line items stored on this bill.
+              </p>
+            )}
           </div>
 
           {editable && (

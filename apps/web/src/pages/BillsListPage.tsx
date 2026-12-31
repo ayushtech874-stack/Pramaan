@@ -12,6 +12,8 @@ interface BillSummary {
   status: "uploaded" | "processing" | "needs_review" | "approved" | "failed";
   blur_warning: boolean;
   is_mock: boolean;
+  is_synthetic_demo?: boolean;
+  item_count: number;
   original_image_url: string | null;
   error_message: string | null;
   created_at: string;
@@ -68,7 +70,7 @@ export function BillsListPage() {
   );
 
   const [loading, setLoading] = useState(true);
-  const [exporting, setExporting] = useState(false);
+  const [exportingKind, setExportingKind] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -117,29 +119,39 @@ export function BillsListPage() {
     void loadBills();
   }, [loadBills]);
 
-  async function handleExportCsv() {
-    setExporting(true);
+  async function handleDownload(
+    kind: string,
+    urlPath: string,
+    fallbackFilename: string
+  ) {
+    setExportingKind(kind);
     setError(null);
     try {
-      const res = await apiFetch(`/v1/exports/bills.csv${buildFilterParams(false)}`);
+      const res = await apiFetch(urlPath);
       if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string };
-        setError(data.error ?? "CSV export failed");
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          message?: string;
+        };
+        setError(data.message ?? data.error ?? "Download failed");
         return;
       }
+      const disposition = res.headers.get("Content-Disposition") ?? "";
+      const match = /filename="([^"]+)"/.exec(disposition);
+      const filename = match?.[1] ?? fallbackFilename;
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "pramaan-bills.csv";
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
     } catch {
-      setError("Network error during CSV export.");
+      setError("Network error during file download.");
     } finally {
-      setExporting(false);
+      setExportingKind(null);
     }
   }
 
@@ -187,15 +199,59 @@ export function BillsListPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           {user?.role === "owner" && (
-            <button
-              type="button"
-              disabled={exporting}
-              onClick={() => void handleExportCsv()}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-green-900 bg-white px-4 py-2.5 text-sm font-semibold text-green-900 hover:bg-green-50 disabled:opacity-50"
-            >
-              <span aria-hidden="true">⬇️</span>
-              <span>{exporting ? "Exporting..." : "Export CSV"}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={exportingKind !== null}
+                onClick={() =>
+                  void handleDownload(
+                    "summary",
+                    `/v1/exports/bills.csv${buildFilterParams(false)}`,
+                    "pramaan-bills.csv"
+                  )
+                }
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-green-900 bg-white px-3 py-2 text-sm font-semibold text-green-900 hover:bg-green-50 disabled:opacity-50"
+              >
+                <span aria-hidden="true">⬇️</span>
+                <span>
+                  {exportingKind === "summary" ? "Exporting..." : "Summary CSV"}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={exportingKind !== null}
+                onClick={() =>
+                  void handleDownload(
+                    "items",
+                    `/v1/exports/items.csv${buildFilterParams(false)}`,
+                    "pramaan-items.csv"
+                  )
+                }
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-green-900 bg-white px-3 py-2 text-sm font-semibold text-green-900 hover:bg-green-50 disabled:opacity-50"
+              >
+                <span aria-hidden="true">📋</span>
+                <span>
+                  {exportingKind === "items" ? "Exporting..." : "All items CSV"}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={exportingKind !== null}
+                onClick={() =>
+                  void handleDownload(
+                    "zip",
+                    `/v1/exports/bills.zip${buildFilterParams(false)}`,
+                    "pramaan-bills.zip"
+                  )
+                }
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-green-900 bg-white px-3 py-2 text-sm font-semibold text-green-900 hover:bg-green-50 disabled:opacity-50"
+              >
+                <span aria-hidden="true">🗜️</span>
+                <span>
+                  {exportingKind === "zip" ? "Exporting..." : "Separate files (ZIP)"}
+                </span>
+              </button>
+            </>
           )}
           <Link
             to="/upload"
@@ -337,6 +393,11 @@ export function BillsListPage() {
                             <span>Sample data</span>
                           </span>
                         )}
+                        {!bill.is_mock && bill.is_synthetic_demo && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900">
+                            <span>Synthetic demo bill</span>
+                          </span>
+                        )}
                       </div>
                       <p className="text-base font-semibold text-gray-900">
                         <Link
@@ -351,7 +412,8 @@ export function BillsListPage() {
                       </p>
                       <p className="text-sm text-gray-600">
                         {bill.bill_date ? `Date: ${bill.bill_date} · ` : "Date missing · "}
-                        {bill.total ? `Total: ₹${bill.total}` : "Total pending"}
+                        {bill.total ? `Total: ₹${bill.total}` : "Total pending"} ·{" "}
+                        {bill.item_count} {bill.item_count === 1 ? "item" : "items"}
                       </p>
                       {bill.error_message && (
                         <p className="text-xs text-red-700">{bill.error_message}</p>
@@ -359,6 +421,23 @@ export function BillsListPage() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {user?.role === "owner" && (
+                        <button
+                          type="button"
+                          disabled={exportingKind !== null}
+                          onClick={() =>
+                            void handleDownload(
+                              `bill-${bill.id}`,
+                              `/v1/bills/${bill.id}/export.csv`,
+                              `bill-${bill.id.slice(0, 8)}.csv`
+                            )
+                          }
+                          className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+                        >
+                          <span aria-hidden="true">📄</span>
+                          <span>Download CSV</span>
+                        </button>
+                      )}
                       {bill.original_image_url && (
                         <a
                           href={bill.original_image_url}

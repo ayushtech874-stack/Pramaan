@@ -8,7 +8,10 @@ export interface ReviewLineSummary {
   rate: string | null;
   discount: string | null;
   tax_rate: string | null;
+  tax_amount?: string | null;
   amount: string | null;
+  batch?: string | null;
+  expiry?: string | null;
 }
 
 export interface ReviewLineFormItem {
@@ -21,7 +24,10 @@ export interface ReviewLineFormItem {
   rate: string;
   discount: string;
   taxRate: string;
+  taxAmount?: string;
   amount: string;
+  batch?: string;
+  expiry?: string;
 }
 
 export interface ReviewHeaderSnapshot {
@@ -36,6 +42,15 @@ export interface ReviewHeaderSnapshot {
   other: string;
   roundOff: string;
   total: string;
+}
+
+/**
+ * Displays a stored value or "-" when null, undefined, or blank.
+ */
+export function displayOrDash(val: string | number | null | undefined): string {
+  if (val === null || val === undefined) return "-";
+  const str = String(val).trim();
+  return str === "" ? "-" : str;
 }
 
 /**
@@ -126,7 +141,10 @@ export function hasUnsavedBillChanges(
     if (norm(s.rate) !== norm(f.rate)) return true;
     if (norm(s.discount) !== norm(f.discount)) return true;
     if (norm(s.tax_rate) !== norm(f.taxRate)) return true;
+    if (norm(s.tax_amount) !== norm(f.taxAmount)) return true;
     if (norm(s.amount) !== norm(f.amount)) return true;
+    if (norm(s.batch) !== norm(f.batch)) return true;
+    if (norm(s.expiry) !== norm(f.expiry)) return true;
   }
   return false;
 }

@@ -164,7 +164,10 @@ Box-to-piece conversions are stored per product and confirmed by the user, never
 | `DELETE /bills/:id`; `DELETE /account` | Deletion |
 | `GET`, `POST`, `PATCH /categories`, `/products` | Catalogue |
 | `GET /reports/spend?month=&group_by=` | Spend |
-| `GET /exports/bills.csv` | Export |
+| `GET /exports/bills.csv` | Summary CSV export (filtered bills, owner only) |
+| `GET /bills/:id/export.csv` | Per-bill CSV export (details, items, totals, owner only) |
+| `GET /exports/items.csv` | All-items CSV export (filtered bills, no repeated bill totals, owner only) |
+| `GET /exports/bills.zip` | Separate per-bill CSVs in a ZIP archive (max 100 bills, owner only) |
 
 The web app uses only this API, so the mobile app can reuse it.
 
@@ -177,8 +180,8 @@ The web app uses only this API, so the mobile app can reuse it.
 | Sign up and setup | Shop name, sector |
 | Home | Month's spend, comparison, bills waiting for review |
 | Upload | Camera or file, blur warning, duplicate warning (default cancel), progress |
-| Review | Image on one side, fields on the other (stacked on phones), problems first |
-| Bills | Search, date and supplier filters |
+| Review | Image on one side, all stored fields & totals (`"-"` if missing; read-only when approved; readable item cards on phones), checks, per-bill CSV |
+| Bills | Search, date and supplier filters, item count, Summary / All-items / ZIP exports (owner only) |
 | Spend | Category → brand → product drill-down |
 | Products | Aliases, categories, unit conversions |
 | Settings | Staff, export, delete account |

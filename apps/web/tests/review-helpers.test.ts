@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  displayOrDash,
   findLineDetailById,
   formatBaseQuantityWithUnit,
   getBillOriginBanner,
@@ -118,5 +119,13 @@ describe("Phase 5(c): Review Screen Helpers (id-only lookup, dirty check, base_u
     expect(
       getBillOriginBanner({ isMock: false, isSyntheticDemo: false })
     ).toBeNull();
+  });
+
+  it("formats missing or blank values as '-' via displayOrDash", () => {
+    expect(displayOrDash(null)).toBe("-");
+    expect(displayOrDash(undefined)).toBe("-");
+    expect(displayOrDash("")).toBe("-");
+    expect(displayOrDash("   ")).toBe("-");
+    expect(displayOrDash("28.00")).toBe("28.00");
   });
 });

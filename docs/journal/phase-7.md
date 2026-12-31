@@ -70,3 +70,20 @@ flowchart LR
    - `NODE_ENV=production` makes live Gemini impossible both at startup (`loadWorkerConfig`) and inside the gate (`isLiveGeminiPermitted` + `callGeminiOnRenderedPages`).
    - Only PNG pages rendered from the verified downloaded bytes are ever sent to Gemini; non-allowlisted or mixed bills stay on the local mock path.
    - `redactApiKey` scrubs `GEMINI_API_KEY` from any thrown error before saving `bills.error_message` or `extraction_runs.error`.
+
+---
+
+## Step 7(b) Follow-up: Blur Fix, Full Bill Display & Item/ZIP Exports
+
+1. **Blur check fix (`apps/api/src/modules/bills/file-validation.ts`):**
+   - Root cause of false "Blurry photo" on sharp `syn-kirana-017.png`: `sharp(...).grayscale().resize(...).convolve(...)` returned all `0` bytes (`curVar = 0.00`) on 4-channel RGBA PNGs (`premultiplied: true`), plus `convolve` clamped negative edges to `[0, 255]` and whole-image variance penalized wide margins.
+   - Fixed by flattening alpha onto `#ffffff`, resizing up to `1200x1200` (`withoutEnlargement`), computing the **signed** 3×3 Laplacian in `Float64`, and averaging the variance of the top 12.5% (`8` of `64`) sharpest tiles (`BLUR_LAPLACIAN_VARIANCE_THRESHOLD = 1500` tuned on `dev` bills only).
+   - Verified on `dev` (`26/26`: `blurred` `384.58..955.06` vs `rotated` `3674.02..3824.94`, `clean` `7664.11..12032.90`) and held-out `test` (`14/14`: `blurred` `427.47..1181.53` vs `rotated` `2905.22..3876.30`, `clean` `9734.34..12339.35`), plus wide-margin and RGBA tests. **Note:** threshold `1500` is calibrated on synthetic bills only and remains **untested on real smartphone photos**.
+2. **Full bill display & item count:**
+   - Added `item_count` and `is_synthetic_demo` to `GET /v1/bills` and `BillsListPage.tsx`.
+   - Updated `BillReviewPage.tsx` so both editable (`needs_review`) and read-only (`approved`) bills display every stored header field, all 13 item fields (`raw_name`, `quantity`, `free_quantity`, `unit`, `rate`, `discount`, `tax_rate`, `tax_amount`, `amount`, `batch`, `expiry`, `product`, `category`), all totals, and checks, showing `"-"` for missing values and readable item cards on phones.
+3. **Owner-only CSV & ZIP exports (`apps/api/src/modules/reports/exports.ts` & `routes.ts`, `bills/routes.ts`):**
+   - `GET /v1/bills/:id/export.csv`: single bill details, item table, and totals.
+   - `GET /v1/exports/items.csv`: one row per item across all filtered bills (no repeated bill totals, so Excel `SUM()` stays accurate).
+   - `GET /v1/exports/bills.zip`: one CSV per filtered bill inside a Deflate ZIP archive with sanitized unique filenames and a `100`-bill cap.
+   - All exports stay owner-only (`403` for `staff`), shop-isolated by RLS, UTF-8 BOM prefixed for Excel Hindi text, and formula-guarded on text cells only.

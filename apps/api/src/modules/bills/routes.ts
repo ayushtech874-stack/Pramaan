@@ -14,6 +14,12 @@ import { withShopTransaction } from "../../db/pool.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import type { StorageProvider } from "../../storage/provider.js";
 import {
+  buildSingleBillCsv,
+  makeSafeBillCsvFilename,
+  type ExportBillRow,
+  type ExportLineItemRow,
+} from "../reports/exports.js";
+import {
   FileValidationError,
   MAX_BILL_BYTES,
   MAX_BILL_PAGES,
@@ -397,6 +403,8 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
         created_at: string;
         updated_at: string;
         is_mock: boolean;
+        is_synthetic_demo: boolean;
+        item_count: number;
         first_storage_key: string | null;
       }>(
         `SELECT b.id, b.supplier_id, s.name AS supplier_name,
@@ -412,6 +420,18 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
                     AND er.status = 'ok'
                     AND (er.model = 'mock-phase3' OR (er.raw_output->>'isMock')::boolean = true)
                 ) AS is_mock,
+                EXISTS (
+                  SELECT 1 FROM extraction_runs er
+                  WHERE er.bill_id = b.id
+                    AND er.status = 'ok'
+                    AND COALESCE((er.raw_output->>'isMock')::boolean, false) = false
+                    AND (er.raw_output->>'isSyntheticAllowlisted')::boolean = true
+                ) AS is_synthetic_demo,
+                (
+                  SELECT count(*)::int
+                  FROM line_items li
+                  WHERE li.bill_id = b.id
+                ) AS item_count,
                 (
                   SELECT bf.storage_key
                   FROM bill_files bf
@@ -611,6 +631,100 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
       isSyntheticDemo: detail.isSyntheticDemo,
     });
   });
+
+  /**
+   * GET /v1/bills/:id/export.csv
+   * Owner only. Downloads one CSV containing bill details, line items table, and totals.
+   */
+  router.get(
+    "/:id/export.csv",
+    auth,
+    ownerOnly,
+    async (req: Request, res: Response) => {
+      const idParsed = UuidParamSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(400).json({ error: "Invalid bill id" });
+        return;
+      }
+
+      const billId = idParsed.data;
+      const { shopId } = req.auth!;
+
+      const result = await withShopTransaction(deps.pool, shopId, async (client) => {
+        const billRes = await client.query<ExportBillRow>(
+          `SELECT b.id,
+                  b.number,
+                  b.bill_date::text,
+                  s.name AS supplier_name,
+                  s.gstin AS supplier_gstin,
+                  b.status,
+                  b.taxable::text,
+                  b.cgst::text,
+                  b.sgst::text,
+                  b.igst::text,
+                  b.other::text,
+                  b.round_off::text,
+                  b.total::text,
+                  EXISTS (
+                    SELECT 1 FROM extraction_runs er
+                    WHERE er.bill_id = b.id
+                      AND er.status = 'ok'
+                      AND (er.model = 'mock-phase3' OR (er.raw_output->>'isMock')::boolean = true)
+                  ) AS is_mock,
+                  EXISTS (
+                    SELECT 1 FROM extraction_runs er
+                    WHERE er.bill_id = b.id
+                      AND er.status = 'ok'
+                      AND COALESCE((er.raw_output->>'isMock')::boolean, false) = false
+                      AND (er.raw_output->>'isSyntheticAllowlisted')::boolean = true
+                  ) AS is_synthetic_demo
+           FROM bills b
+           LEFT JOIN suppliers s ON s.id = b.supplier_id AND s.shop_id = b.shop_id
+           WHERE b.id = $1`,
+          [billId]
+        );
+        if (billRes.rowCount === 0) return null;
+
+        const itemsRes = await client.query<ExportLineItemRow>(
+          `SELECT li.bill_id,
+                  li.row_index,
+                  li.raw_name,
+                  li.quantity::text,
+                  li.free_quantity::text,
+                  li.unit,
+                  li.base_quantity::text,
+                  li.rate::text,
+                  li.discount::text,
+                  li.tax_rate::text,
+                  li.tax_amount::text,
+                  li.amount::text,
+                  li.batch,
+                  li.expiry::text,
+                  p.name AS product_name,
+                  COALESCE(c.name, 'Uncategorised') AS category_name
+           FROM line_items li
+           LEFT JOIN products p ON p.id = li.product_id AND p.shop_id = li.shop_id
+           LEFT JOIN categories c ON c.id = p.category_id AND c.shop_id = p.shop_id
+           WHERE li.bill_id = $1
+           ORDER BY li.row_index ASC`,
+          [billId]
+        );
+
+        return { bill: billRes.rows[0], items: itemsRes.rows };
+      });
+
+      if (!result) {
+        res.status(404).json({ error: "Bill not found" });
+        return;
+      }
+
+      const csv = buildSingleBillCsv(result.bill, result.items);
+      const filename = makeSafeBillCsvFilename(result.bill, new Set());
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.send(csv);
+    }
+  );
 
   /**
    * DELETE /v1/bills/:id

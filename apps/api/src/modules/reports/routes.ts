@@ -12,6 +12,20 @@ import type { AppConfig } from "../../config/env.js";
 import { withShopTransaction } from "../../db/pool.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { BillFilterQuerySchema, buildBillFilterWhere } from "../bills/filters.js";
+import {
+  MAX_ZIP_EXPORT_BILLS,
+  buildAllItemsCsv,
+  buildSingleBillCsv,
+  buildZipArchive,
+  formatCsvNumericCell,
+  formatCsvTextCell,
+  makeSafeBillCsvFilename,
+  sanitizeCsvText,
+  type ExportBillRow,
+  type ExportLineItemRow,
+} from "./exports.js";
+
+export { formatCsvNumericCell, formatCsvTextCell, sanitizeCsvText };
 
 const SpendQuerySchema = z.object({
   month: z
@@ -46,33 +60,79 @@ function monthRange(month: string): { start: string; end: string } {
   };
 }
 
-/**
- * Neutralizes spreadsheet formula injection on TEXT cells only.
- * Never applied to numeric cells so negative numbers like `-0.50` remain numeric.
- */
-export function sanitizeCsvText(raw: string | null | undefined): string {
-  if (raw === null || raw === undefined) return "";
-  const str = String(raw);
-  if (/^[=+\-@\t\r]/.test(str) || /^[=+\-@]/.test(str.trimStart())) {
-    return `'${str}`;
+async function loadFilteredBillsAndItems(
+  client: pg.PoolClient,
+  whereSql: string,
+  values: unknown[]
+): Promise<{
+  bills: ExportBillRow[];
+  items: ExportLineItemRow[];
+}> {
+  const billsRes = await client.query<ExportBillRow>(
+    `SELECT b.id,
+            b.number,
+            b.bill_date::text,
+            s.name AS supplier_name,
+            s.gstin AS supplier_gstin,
+            b.status,
+            b.taxable::text,
+            b.cgst::text,
+            b.sgst::text,
+            b.igst::text,
+            b.other::text,
+            b.round_off::text,
+            b.total::text,
+            EXISTS (
+              SELECT 1 FROM extraction_runs er
+              WHERE er.bill_id = b.id
+                AND er.status = 'ok'
+                AND (er.model = 'mock-phase3' OR (er.raw_output->>'isMock')::boolean = true)
+            ) AS is_mock,
+            EXISTS (
+              SELECT 1 FROM extraction_runs er
+              WHERE er.bill_id = b.id
+                AND er.status = 'ok'
+                AND COALESCE((er.raw_output->>'isMock')::boolean, false) = false
+                AND (er.raw_output->>'isSyntheticAllowlisted')::boolean = true
+            ) AS is_synthetic_demo
+     FROM bills b
+     LEFT JOIN suppliers s ON s.id = b.supplier_id AND s.shop_id = b.shop_id
+     ${whereSql}
+     ORDER BY b.bill_date DESC NULLS LAST, b.created_at DESC`,
+    values
+  );
+
+  if (billsRes.rows.length === 0) {
+    return { bills: [], items: [] };
   }
-  return str;
-}
 
-function quoteCsvCell(val: string): string {
-  if (/[",\r\n]/.test(val)) {
-    return `"${val.replace(/"/g, '""')}"`;
-  }
-  return val;
-}
+  const billIds = billsRes.rows.map((b) => b.id);
+  const itemsRes = await client.query<ExportLineItemRow>(
+    `SELECT li.bill_id,
+            li.row_index,
+            li.raw_name,
+            li.quantity::text,
+            li.free_quantity::text,
+            li.unit,
+            li.base_quantity::text,
+            li.rate::text,
+            li.discount::text,
+            li.tax_rate::text,
+            li.tax_amount::text,
+            li.amount::text,
+            li.batch,
+            li.expiry::text,
+            p.name AS product_name,
+            COALESCE(c.name, 'Uncategorised') AS category_name
+     FROM line_items li
+     LEFT JOIN products p ON p.id = li.product_id AND p.shop_id = li.shop_id
+     LEFT JOIN categories c ON c.id = p.category_id AND c.shop_id = p.shop_id
+     WHERE li.bill_id = ANY($1::uuid[])
+     ORDER BY li.bill_id ASC, li.row_index ASC`,
+    [billIds]
+  );
 
-export function formatCsvTextCell(raw: string | null | undefined): string {
-  return quoteCsvCell(sanitizeCsvText(raw));
-}
-
-export function formatCsvNumericCell(raw: string | null | undefined): string {
-  if (raw === null || raw === undefined) return "";
-  return quoteCsvCell(String(raw));
+  return { bills: billsRes.rows, items: itemsRes.rows };
 }
 
 async function loadApprovedBillsForRange(
@@ -378,6 +438,110 @@ export function createReportsRouter(deps: {
         'attachment; filename="pramaan-bills.csv"'
       );
       res.send(csv);
+    }
+  );
+
+  /**
+   * GET /v1/exports/items.csv
+   * Owner only. Exports one row per item across all filtered bills (no repeated bill totals).
+   */
+  router.get(
+    "/exports/items.csv",
+    auth,
+    ownerOnly,
+    async (req: Request, res: Response) => {
+      const parsed = BillFilterQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid export query parameters" });
+        return;
+      }
+
+      const { shopId } = req.auth!;
+      const { whereSql, values } = buildBillFilterWhere(parsed.data);
+
+      const { bills, items } = await withShopTransaction(
+        deps.pool,
+        shopId,
+        async (client) => loadFilteredBillsAndItems(client, whereSql, values)
+      );
+
+      const billsById = new Map(bills.map((b) => [b.id, b]));
+      // Keep items ordered by filtered bill order, then row_index
+      const orderedItems: ExportLineItemRow[] = [];
+      const itemsByBill = new Map<string, ExportLineItemRow[]>();
+      for (const it of items) {
+        const arr = itemsByBill.get(it.bill_id) ?? [];
+        arr.push(it);
+        itemsByBill.set(it.bill_id, arr);
+      }
+      for (const b of bills) {
+        const billItems = itemsByBill.get(b.id) ?? [];
+        orderedItems.push(...billItems);
+      }
+
+      const csv = buildAllItemsCsv(billsById, orderedItems);
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader(
+        "Content-Disposition",
+        'attachment; filename="pramaan-items.csv"'
+      );
+      res.send(csv);
+    }
+  );
+
+  /**
+   * GET /v1/exports/bills.zip
+   * Owner only. Exports one CSV file per filtered bill in a ZIP archive (capped at 100 bills).
+   */
+  router.get(
+    "/exports/bills.zip",
+    auth,
+    ownerOnly,
+    async (req: Request, res: Response) => {
+      const parsed = BillFilterQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        res.status(400).json({ error: "Invalid export query parameters" });
+        return;
+      }
+
+      const { shopId } = req.auth!;
+      const { whereSql, values } = buildBillFilterWhere(parsed.data);
+
+      const { bills, items } = await withShopTransaction(
+        deps.pool,
+        shopId,
+        async (client) => loadFilteredBillsAndItems(client, whereSql, values)
+      );
+
+      if (bills.length > MAX_ZIP_EXPORT_BILLS) {
+        res.status(400).json({
+          error: "TOO_MANY_BILLS_FOR_ZIP",
+          message: `ZIP export supports at most ${MAX_ZIP_EXPORT_BILLS} bills at once (${bills.length} matched). Narrow your filters.`,
+        });
+        return;
+      }
+
+      const itemsByBill = new Map<string, ExportLineItemRow[]>();
+      for (const it of items) {
+        const arr = itemsByBill.get(it.bill_id) ?? [];
+        arr.push(it);
+        itemsByBill.set(it.bill_id, arr);
+      }
+
+      const usedNames = new Set<string>();
+      const zipEntries = bills.map((bill) => {
+        const csvText = buildSingleBillCsv(bill, itemsByBill.get(bill.id) ?? []);
+        const filename = makeSafeBillCsvFilename(bill, usedNames);
+        return { filename, content: Buffer.from(csvText, "utf8") };
+      });
+
+      const zipBuf = buildZipArchive(zipEntries);
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader(
+        "Content-Disposition",
+        'attachment; filename="pramaan-bills.zip"'
+      );
+      res.send(zipBuf);
     }
   );
 

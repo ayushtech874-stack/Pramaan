@@ -5,7 +5,11 @@ import sharp from "sharp";
 export const MAX_BILL_BYTES = 10 * 1024 * 1024; // 10 MB total per bill
 export const MAX_BILL_PAGES = 5;
 export const MAX_IMAGE_PIXELS = 40_000_000; // 40 MP cap against decompression bombs
-export const BLUR_LAPLACIAN_VARIANCE_THRESHOLD = 18;
+/**
+ * Threshold for mean signed Laplacian variance across the top 25% sharpest 8x8 tiles.
+ * Calibrated on dev synthetic bills (26 bills); untested on real camera photos.
+ */
+export const BLUR_LAPLACIAN_VARIANCE_THRESHOLD = 1500;
 
 export type DetectedMimeType = "image/jpeg" | "image/png" | "application/pdf";
 
@@ -70,31 +74,84 @@ export function detectMimeFromMagicBytes(buf: Buffer): DetectedMimeType | null {
 }
 
 /**
- * Computes Laplacian variance on a grayscale downscaled image to flag blurry photos (FR4).
+ * Computes the mean signed 3x3 Laplacian variance over the top 12.5% sharpest tiles (8 of 64)
+ * on an alpha-flattened, <=1200px grayscale image.
+ * Using signed math avoids uint8 clamping and Sharp's 4-channel premultiplied convolve zeroing;
+ * taking the sharpest 12.5% of tiles prevents wide blank margins from diluting crisp text.
  */
-async function checkImageBlur(buf: Buffer): Promise<boolean> {
-  const { data } = await sharp(buf, { limitInputPixels: MAX_IMAGE_PIXELS })
+export async function computeImageBlurScore(buf: Buffer): Promise<number> {
+  const { data, info } = await sharp(buf, { limitInputPixels: MAX_IMAGE_PIXELS })
+    .flatten({ background: "#ffffff" })
     .grayscale()
-    .resize({ width: 600, height: 600, fit: "inside", withoutEnlargement: true })
-    .convolve({
-      width: 3,
-      height: 3,
-      kernel: [0, 1, 0, 1, -4, 1, 0, 1, 0],
-    })
+    .resize({ width: 1200, height: 1200, fit: "inside", withoutEnlargement: true })
     .raw()
     .toBuffer({ resolveWithObject: true });
 
-  if (data.length === 0) return true;
-  let sum = 0;
-  let sumSq = 0;
-  for (let i = 0; i < data.length; i += 1) {
-    const v = data[i];
-    sum += v;
-    sumSq += v * v;
+  const w = info.width;
+  const h = info.height;
+  if (w < 3 || h < 3 || data.length === 0) return 0;
+
+  const lap = new Float64Array(w * h);
+  for (let y = 1; y < h - 1; y += 1) {
+    const rowOff = y * w;
+    for (let x = 1; x < w - 1; x += 1) {
+      const idx = rowOff + x;
+      lap[idx] =
+        data[idx - w] +
+        data[idx + w] +
+        data[idx - 1] +
+        data[idx + 1] -
+        4 * data[idx];
+    }
   }
-  const mean = sum / data.length;
-  const variance = sumSq / data.length - mean * mean;
-  return variance < BLUR_LAPLACIAN_VARIANCE_THRESHOLD;
+
+  const cols = Math.min(8, Math.max(1, w - 2));
+  const rows = Math.min(8, Math.max(1, h - 2));
+  const tileW = Math.floor(w / cols);
+  const tileH = Math.floor(h / rows);
+  const tileVars: number[] = [];
+
+  for (let ty = 0; ty < rows; ty += 1) {
+    const y0 = Math.max(1, ty * tileH);
+    const y1 = Math.min(h - 1, ty === rows - 1 ? h - 1 : (ty + 1) * tileH);
+    for (let tx = 0; tx < cols; tx += 1) {
+      const x0 = Math.max(1, tx * tileW);
+      const x1 = Math.min(w - 1, tx === cols - 1 ? w - 1 : (tx + 1) * tileW);
+      let sum = 0;
+      let sumSq = 0;
+      let count = 0;
+      for (let y = y0; y < y1; y += 1) {
+        const rowOff = y * w;
+        for (let x = x0; x < x1; x += 1) {
+          const v = lap[rowOff + x];
+          sum += v;
+          sumSq += v * v;
+          count += 1;
+        }
+      }
+      if (count > 0) {
+        const mean = sum / count;
+        tileVars.push(sumSq / count - mean * mean);
+      }
+    }
+  }
+
+  if (tileVars.length === 0) return 0;
+  tileVars.sort((a, b) => b - a);
+  const topCount = Math.max(1, Math.ceil(tileVars.length * 0.125));
+  let topSum = 0;
+  for (let i = 0; i < topCount; i += 1) {
+    topSum += tileVars[i];
+  }
+  return topSum / topCount;
+}
+
+/**
+ * Flags blurry photos (FR4) when the top-tile signed Laplacian score falls below threshold.
+ */
+async function checkImageBlur(buf: Buffer): Promise<boolean> {
+  const score = await computeImageBlurScore(buf);
+  return score < BLUR_LAPLACIAN_VARIANCE_THRESHOLD;
 }
 
 /**

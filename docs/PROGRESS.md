@@ -1,8 +1,8 @@
 # Pramaan — Progress Tracker
 
 ## Current Phase
-**Phase 7 — Step 7(b) complete & live synthetic smoke test passed (`syn-kirana-017.png` -> `Bill #SYN-17 · Mahalaxmi Provision Mart · 2026-10-03 · ₹600.90`); awaiting user review-screen check**
-*(Phase 0–4 closed; Phase 5–6 built & verified; Phase 7(a) & 7(b) pushed to `origin/main`; Phase 2 real bills and `gemini-3.8-flash` pending)*
+**Phase 7 — Step 7(b) + blur fix, full bill display & item/ZIP exports complete; awaiting user Excel/review verification**
+*(Phase 0–4 closed; Phase 5–6 built & verified; Phase 7(a) & 7(b) live synthetic smoke test passed on `syn-kirana-017.png`; Phase 2 real bills and `gemini-3.8-flash` pending)*
 
 ## Done
 - **Phase 0:** Rules (`AGENTS.md`, `CLAUDE.md`), `docs/spec.md`, `docs/PROGRESS.md`, `docs/CHECKLIST.md`, `docs/journal/`.
