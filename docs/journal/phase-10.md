@@ -146,6 +146,9 @@ Running `npm audit` (without `--force`) reported:
   - None of the worker modules use removed v5 methods (`waitUntilReady`, `blockingClient`, `repeat`, or `debounce`). Typecheck, `27` Vitest files (`126` tests), Vite build, and Playwright E2E all passed; `npm audit --omit=dev` dropped to **`1 high severity vulnerability` (`zod` only)**; CI run `53048364006` passed.
 - **`zod` Upgrade (`^3.24.1` → `^4.6.7`):**
   - Upgraded across `@pramaan/shared`, `@pramaan/api`, `@pramaan/worker`, and `@pramaan/eval`. Replaced `.flatten().fieldErrors` in `auth/routes.ts`, `account/routes.ts`, and `members/routes.ts` with `z.flattenError(parsed.error).fieldErrors`.
-  - Verified exact `{ error: "Validation failed", details: { ...fieldErrors } }` `400` responses in `auth.test.ts` and `members-account.test.ts` (`email`, `password`, `shopName`, `sector`, `temporaryPassword`, `confirm`). All `27` Vitest files (`126` tests), typecheck, Vite build, and Playwright E2E passed, and `npm audit --omit=dev` dropped to **`0 vulnerabilities`**.
+  - Verified exact `{ error: "Validation failed", details: { ...fieldErrors } }` `400` responses in `auth.test.ts` and `members-account.test.ts` (`email`, `password`, `shopName`, `sector`, `temporaryPassword`, `confirm`). All `27` Vitest files (`126` tests), typecheck, Vite build, and Playwright E2E passed, and `npm audit --omit=dev` dropped to **`0 vulnerabilities`**; CI run `53050025211` passed.
+- **`vitest` Upgrade (`^3.0.5` → `^5.1.2`, dev-only):**
+  - Replaced Vitest v3 (which depended on vulnerable `@vitest/mocker` and `tinypool`) with `vitest@^5.1.2`.
+  - No timeouts were raised and no assertions were loosened. Typecheck, `27` Vitest files (`126` tests), Vite build, and Playwright E2E all passed cleanly, bringing both `npm audit` and `npm audit --omit=dev` down to **`found 0 vulnerabilities`**.
 
 

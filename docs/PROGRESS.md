@@ -1,8 +1,8 @@
 # Pramaan — Progress Tracker
 
 ## Current Phase
-**Phase 10 — Dependency Security Upgrades (`sharp@0.35.6`, `bullmq@6.9.13` & `zod@4.6.7` verified; awaiting `zod` CI green before `vitest`)**
-*(Approved Phase 10 order: `10(a)` committed `9d4b787`; `10(b)` committed `cbe4baf`; `sharp@0.35.6` `e342a00` CI green; `bullmq@6.9.13` `12feee8` CI green; `zod@4.6.7` tested locally (`npm audit --omit=dev`: 0 vulnerabilities) & pushing; `vitest` next; `10(c)` offline `dev`/`test` split after audit upgrades; Deployment Option A chosen; Phases 8 & 9 deferred to "do later")*
+**Phase 10 — All 4 Dependency Security Upgrades Complete (`sharp@0.35.6`, `bullmq@6.9.13`, `zod@4.6.7`, `vitest@5.1.2` — `npm audit`: 0 vulnerabilities; ready for Step 10(c))**
+*(Approved Phase 10 order: `10(a)` committed `9d4b787`; `10(b)` committed `cbe4baf`; `sharp@0.35.6` `e342a00` CI green; `bullmq@6.9.13` `12feee8` CI green; `zod@4.6.7` `6c3e2d8` CI green; `vitest@5.1.2` pushed; `10(c)` offline `dev`/`test` split next; Deployment Option A chosen; Phases 8 & 9 deferred to "do later")*
 
 ## Done
 - **Phase 0:** Rules (`AGENTS.md`, `CLAUDE.md`), `docs/spec.md`, `docs/PROGRESS.md`, `docs/CHECKLIST.md`, `docs/journal/`.
@@ -71,4 +71,4 @@
 - **Managed Hosting Note:** `pramaan_auth_definer` uses `NOLOGIN BYPASSRLS`, which works in self-hosted/Docker PostgreSQL. Managed hosts (Supabase, Neon, RDS, Render) often restrict `BYPASSRLS` or `CREATEROLE`; we will adapt role ownership to the managed host's non-superuser owner role during Phase 10 deployment if needed.
 - **Worker Production Guard (`apps/worker/src/config.ts`):** Worker currently throws whenever `NODE_ENV=production`, blocking both mock and synthetic demo modes in production (deferred under Option A).
 - **API Production Security & Topology (`apps/api/src/app.ts`):** Security headers, `/auth/refresh` & `/exports/*` rate limits, and presigned S3 content headers are active locally; single-origin static SPA serving for live public deployment is deferred under Option A.
-- **`npm audit` Report:** After upgrading `sharp` (`^0.35.6`), worker `bullmq` (`^6.9.13`), and `zod` (`^4.6.7`), runtime audit (`npm audit --omit=dev`) reports **`found 0 vulnerabilities`**. Dev-only `vitest` upgrade (`@vitest/mocker`, `tinypool`) follows next after CI confirmation.
+- **`npm audit` Report:** After upgrading `sharp` (`^0.35.6`), worker `bullmq` (`^6.9.13`), `zod` (`^4.6.7`), and `vitest` (`^5.1.2`), both `npm audit` and `npm audit --omit=dev` report **`found 0 vulnerabilities`** (without `--force`).
