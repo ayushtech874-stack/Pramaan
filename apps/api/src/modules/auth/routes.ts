@@ -24,6 +24,7 @@ export const REFRESH_COOKIE_NAME = "pramaan_refresh";
 export interface AuthRateLimitOptions {
   windowMs?: number;
   maxAttempts?: number;
+  maxRefreshAttempts?: number;
 }
 
 function setRefreshCookie(
@@ -80,6 +81,14 @@ export function createAuthRouter(
     legacyHeaders: false,
     keyGenerator: (req) => req.auth?.userId ?? req.ip ?? "anonymous",
     message: { error: "Too many password attempts, try again later" },
+  });
+
+  const refreshRateLimiter = rateLimit({
+    windowMs: rateLimitOptions.windowMs ?? 15 * 60 * 1000,
+    max: rateLimitOptions.maxRefreshAttempts ?? 60,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { error: "Too many refresh attempts, try again later" },
   });
 
   router.post("/signup", authRateLimiter, async (req: Request, res: Response, next) => {
@@ -210,7 +219,11 @@ export function createAuthRouter(
     }
   });
 
-  router.post("/refresh", csrfGuard, async (req: Request, res: Response, next) => {
+  router.post(
+    "/refresh",
+    refreshRateLimiter,
+    csrfGuard,
+    async (req: Request, res: Response, next) => {
     const oldToken = req.cookies?.[REFRESH_COOKIE_NAME];
     if (typeof oldToken !== "string" || oldToken.length === 0) {
       res.status(401).json({ error: "Missing refresh token" });

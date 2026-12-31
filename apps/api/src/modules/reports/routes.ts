@@ -6,6 +6,7 @@ import {
   type Sector,
 } from "@pramaan/shared";
 import { Router, type Request, type Response } from "express";
+import rateLimit from "express-rate-limit";
 import type pg from "pg";
 import { z } from "zod";
 import type { AppConfig } from "../../config/env.js";
@@ -232,13 +233,27 @@ async function loadApprovedBillsForRange(
   }));
 }
 
+export interface ExportRateLimitOptions {
+  windowMs?: number;
+  maxAttempts?: number;
+}
+
 export function createReportsRouter(deps: {
   pool: pg.Pool;
   config: AppConfig;
+  exportRateLimit?: ExportRateLimitOptions;
 }): Router {
   const router = Router();
   const auth = requireAuth(deps.pool, deps.config.jwtAccessSecret);
   const ownerOnly = requireRole("owner");
+  const exportLimiter = rateLimit({
+    windowMs: deps.exportRateLimit?.windowMs ?? 15 * 60 * 1000,
+    max: deps.exportRateLimit?.maxAttempts ?? 30,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    keyGenerator: (req) => req.auth?.userId ?? req.ip ?? "anonymous",
+    message: { error: "Too many export requests, please try again later" },
+  });
 
   /**
    * GET /v1/reports/spend?month=YYYY-MM&group_by=category|brand|product
@@ -340,6 +355,7 @@ export function createReportsRouter(deps: {
     "/exports/bills.csv",
     auth,
     ownerOnly,
+    exportLimiter,
     async (req: Request, res: Response) => {
       const parsed = BillFilterQuerySchema.safeParse(req.query);
       if (!parsed.success) {
@@ -433,6 +449,8 @@ export function createReportsRouter(deps: {
 
       const csv = `\uFEFF${[header, ...lines].join("\r\n")}\r\n`;
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "no-store");
       res.setHeader(
         "Content-Disposition",
         'attachment; filename="pramaan-bills.csv"'
@@ -449,6 +467,7 @@ export function createReportsRouter(deps: {
     "/exports/items.csv",
     auth,
     ownerOnly,
+    exportLimiter,
     async (req: Request, res: Response) => {
       const parsed = BillFilterQuerySchema.safeParse(req.query);
       if (!parsed.success) {
@@ -481,6 +500,8 @@ export function createReportsRouter(deps: {
 
       const csv = buildAllItemsCsv(billsById, orderedItems);
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "no-store");
       res.setHeader(
         "Content-Disposition",
         'attachment; filename="pramaan-items.csv"'
@@ -497,6 +518,7 @@ export function createReportsRouter(deps: {
     "/exports/bills.zip",
     auth,
     ownerOnly,
+    exportLimiter,
     async (req: Request, res: Response) => {
       const parsed = BillFilterQuerySchema.safeParse(req.query);
       if (!parsed.success) {
@@ -537,6 +559,8 @@ export function createReportsRouter(deps: {
 
       const zipBuf = buildZipArchive(zipEntries);
       res.setHeader("Content-Type", "application/zip");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "no-store");
       res.setHeader(
         "Content-Disposition",
         'attachment; filename="pramaan-bills.zip"'

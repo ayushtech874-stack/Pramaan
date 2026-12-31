@@ -72,3 +72,63 @@ flowchart LR
 1. Suppose an API response sends `pack_size = "1000"` (no decimal point). Why would `.replace(/0+$/, "")` break that value, and how does `normalizeDecimalForCompare` avoid it?
 2. If you edit a bill's `quantity` from `4.0000` (loaded as `"4"`) to `"5"` and click Save, what happens to the `corrections` rows for the *other* untouched fields like `rate` (`"25.00"` vs `"25.0000"`)?
 3. Before recording the 3-minute demo video, why is it important to test auto-matching on a second uploaded Mahalaxmi bill?
+
+---
+
+# Step 10(b) — Security Headers, Refresh & Export Rate Limits, Safe Downloads, CI & Playwright E2E
+
+## 1. What Was Built and Why
+Before sharing code on GitHub or recording a demo, we hardened four real security & reliability gaps found during code review:
+1. **HTTP Security Headers (`helmet` + Vite `headers`):** Express previously left `x-powered-by: Express` on every response and sent no `Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`, or `Referrer-Policy`.
+2. **Missing Route Rate Limits:** Login, signup, password change, and uploads had rate limits, while `POST /v1/auth/refresh` and heavy export endpoints (`GET /v1/exports/bills.csv`, `/exports/items.csv`, `/exports/bills.zip`, `/bills/:id/export.csv`) could be flooded without throttling.
+3. **Presigned S3 & Export Download Headers:** Presigned RustFS/S3 URLs did not pin `ResponseContentType` or `ResponseContentDisposition`, and CSV/ZIP downloads lacked `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
+4. **Automated CI + Cross-Shop E2E Proof:** Added a GitHub Actions workflow (`.github/workflows/ci.yml`) and one real Chromium Playwright E2E test (`e2e/login-and-cross-shop.spec.ts`) verifying Shop A login/signup -> upload -> bill image render (`naturalWidth > 0`) -> CSV download -> Shop B login -> blocked cross-shop URL access.
+
+## 2. The Intuition
+Think of security headers and safe download headers like locking both the front door and the delivery chute:
+- **CSP + `X-Frame-Options: DENY`** stop attackers from embedding Pramaan inside a hidden iframe (clickjacking) or loading scripts from unexpected servers — while **explicitly allowing** our S3 origin (`S3_ENDPOINT`) in `img-src` and `connect-src`, plus `data:`/`blob:` previews and local `Noto Sans` fonts so legitimate bill images and downloads never break.
+- **Pinning `ResponseContentType` and `ResponseContentDisposition` on presigned S3 URLs** tells RustFS/S3 to force safe file MIME types (`image/jpeg`, `image/png`, `application/pdf`, falling back to `application/octet-stream` for anything else) and safe `inline; filename="..."` headers so an uploaded file can never trick a browser into running HTML/JS.
+
+## 3. How Request Hardening Flows
+```mermaid
+flowchart TD
+  Browser["Browser (:3000 preview / :3100 E2E)"]
+  Vite["Vite Proxy + Security Headers<br/>(nosniff, DENY, CSP)"]
+  Helmet["Express helmet()<br/>(CSP + no-referrer + CORP same-site)"]
+  RL["Route Rate Limiters<br/>(/auth/refresh, /exports/*, /bills/:id/export.csv)"]
+  S3Sign["S3StorageProvider.getSignedReadUrl<br/>ResponseContentType + ResponseContentDisposition"]
+  Export["CSV/ZIP Responses<br/>(nosniff + Cache-Control: no-store + attachment)"]
+
+  Browser --> Vite --> Helmet --> RL
+  RL --> Export
+  RL --> S3Sign
+```
+
+## 4. Files Added/Changed & Key Blocks
+- [app.ts](file:///d:/Pramaan/apps/api/src/app.ts): Disabled `x-powered-by`, mounted `helmet` with dynamic `s3Origin` allowlist for `imgSrc`/`connectSrc`, `frameguard: deny`, `referrerPolicy: no-referrer`, `crossOriginEmbedderPolicy: false` (so RustFS signed `<img>` loads cleanly without extra bucket CORS headers), and conditional HSTS (`cookieSecure` only so `http://localhost` works cleanly).
+- [vite.config.ts](file:///d:/Pramaan/apps/web/vite.config.ts): Added matching security headers for `server` (keeping `'unsafe-inline'` scripts only in dev for Vite React HMR) and strict `preview` CSP (`script-src 'self'`).
+- [auth/routes.ts](file:///d:/Pramaan/apps/api/src/modules/auth/routes.ts): Added `refreshRateLimiter` on `POST /v1/auth/refresh`.
+- [reports/routes.ts](file:///d:/Pramaan/apps/api/src/modules/reports/routes.ts) & [bills/routes.ts](file:///d:/Pramaan/apps/api/src/modules/bills/routes.ts): Added `exportLimiter` on all 4 CSV/ZIP export endpoints + `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` headers.
+- [provider.ts](file:///d:/Pramaan/apps/api/src/storage/provider.ts): Added `SignedReadUrlOptions` with allowlisted `SAFE_SIGNED_MIME_TYPES` (`image/jpeg`, `image/png`, `application/pdf`, fallback `application/octet-stream`) and sanitized filenames.
+- [security-hardening.test.ts](file:///d:/Pramaan/apps/api/tests/security-hardening.test.ts): Tests headers, `/auth/refresh` 429 limit, export 429 + headers, and live RustFS signed URL MIME/disposition pinning.
+- [playwright.config.ts](file:///d:/Pramaan/playwright.config.ts), [global-setup.ts](file:///d:/Pramaan/e2e/global-setup.ts), [login-and-cross-shop.spec.ts](file:///d:/Pramaan/e2e/login-and-cross-shop.spec.ts): Launches API (`:4100`, isolated queue `extract-bill-e2e`, `pramaan_test` DB) + Vite `preview` (`:3100`) and verifies login, synthetic bill upload, image display, CSV downloads, and Shop B failing to view Shop A's bill URL.
+- [.github/workflows/ci.yml](file:///d:/Pramaan/.github/workflows/ci.yml): Runs `typecheck`, `npx vitest run`, `build`, and `npm run test:e2e` against Postgres, Redis, and RustFS service containers using throwaway test credentials and zero Gemini calls.
+
+## 5. `npm audit` Findings & Why We Did Not Run `--force`
+Running `npm audit` (without `--force`) reported:
+- **Full workspace:** `8 vulnerabilities (4 moderate, 2 high, 2 critical)` — `vitest` (`@vitest/mocker`, `tinypool`, test-runner/dev only), `apps/worker`'s `bullmq` (`cron-parser`, `semver`), `sharp`, and `zod`.
+- **Production dependencies only (`npm audit --omit=dev`):** `5 vulnerabilities (3 moderate, 2 high)` (`cron-parser`, `semver` via `bullmq`, `sharp`, and `zod`; plus `0` vulnerabilities from adding `helmet`).
+- Every suggested fix requires a breaking major version upgrade (`vitest@5`, `bullmq@6.9+`, `sharp@0.35`, `zod@4`). Running `npm audit fix --force` would break our Zod/BullMQ/Vitest APIs silently, so we documented these findings honestly and kept `AGENTS.md` bounds (`sharp` 40 MP image limit, `zod` validated schemas, isolated test runner) instead of breaking packages before review.
+
+## 6. Errors Hit and Fixed During 10(b)
+1. **ESM `import.meta.url` inside Playwright `globalSetup`:** Root `package.json` uses CommonJS by default while `@pramaan/api` is ESM, so importing `migrate.ts` directly threw `SyntaxError: Cannot use 'import.meta' outside a module`. Fixed by invoking `node --import tsx apps/api/src/db/migrate.ts` cleanly from `global-setup.ts`.
+2. **Playwright login/signup redirect URL:** The E2E test initially expected `/bills`, whereas authenticated landing renders `BillsListPage` at `/`. Updated the test assertion and added `TRUST_PROXY=1` on the Playwright API server so Vite's `xfwd` proxy headers don't trigger `express-rate-limit`'s `ERR_ERL_UNEXPECTED_X_FORWARDED_FOR` warning.
+
+## 7. Full-Stack Concepts Used
+- **Content Security Policy (CSP)**, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `ResponseContentDisposition` on S3 presigned URLs, **cross-origin isolation (`CORP` / `COEP`)**, and **end-to-end vs integration test isolation** (separate port + Redis queue + `_test` database).
+
+## 8. 3 Questions for You to Answer Yourself
+1. Why did we set `crossOriginEmbedderPolicy: false` and add `S3_ENDPOINT` to `img-src` in `helmet`? What would break on the review page without those two settings?
+2. Why is `ResponseContentType` fallback to `application/octet-stream` important when generating signed S3 read URLs, even though upload already validates magic bytes?
+3. Look at the two `critical` vulnerabilities in `npm audit` (`tinypool`): why did they disappear when we ran `npm audit --omit=dev`?
+

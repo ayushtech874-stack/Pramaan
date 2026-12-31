@@ -1,5 +1,6 @@
 import cookieParser from "cookie-parser";
 import express, { type NextFunction, type Request, type Response } from "express";
+import helmet from "helmet";
 import type pg from "pg";
 import type { AppConfig } from "./config/env.js";
 import { createAccountRouter } from "./modules/account/routes.js";
@@ -14,7 +15,10 @@ import {
 } from "./modules/bills/routes.js";
 import { createMembersRouter } from "./modules/members/routes.js";
 import { createCatalogueRouter } from "./modules/catalogue/routes.js";
-import { createReportsRouter } from "./modules/reports/routes.js";
+import {
+  createReportsRouter,
+  type ExportRateLimitOptions,
+} from "./modules/reports/routes.js";
 import type { StorageProvider } from "./storage/provider.js";
 
 export interface CreateAppOptions {
@@ -24,6 +28,7 @@ export interface CreateAppOptions {
   jobQueue?: BillJobQueue;
   authRateLimit?: AuthRateLimitOptions;
   uploadRateLimit?: BillsRateLimitOptions;
+  exportRateLimit?: ExportRateLimitOptions;
 }
 
 /**
@@ -31,10 +36,53 @@ export interface CreateAppOptions {
  */
 export function createApp(options: CreateAppOptions = {}) {
   const app = express();
+  app.disable("x-powered-by");
+
   // Only trust X-Forwarded-For when explicitly behind a known proxy (TRUST_PROXY > 0).
   if (options.config && options.config.trustProxy > 0) {
     app.set("trust proxy", options.config.trustProxy);
   }
+
+  let s3Origin: string | null = null;
+  if (options.config?.s3Endpoint) {
+    try {
+      s3Origin = new URL(options.config.s3Endpoint).origin;
+    } catch {
+      s3Origin = null;
+    }
+  }
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          fontSrc: ["'self'", "data:"],
+          imgSrc: [
+            "'self'",
+            "data:",
+            "blob:",
+            ...(s3Origin ? [s3Origin] : []),
+          ],
+          connectSrc: ["'self'", ...(s3Origin ? [s3Origin] : [])],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          upgradeInsecureRequests: options.config?.cookieSecure ? [] : null,
+        },
+      },
+      frameguard: { action: "deny" },
+      referrerPolicy: { policy: "no-referrer" },
+      crossOriginResourcePolicy: { policy: "same-site" },
+      crossOriginEmbedderPolicy: false,
+      strictTransportSecurity: options.config?.cookieSecure
+        ? { maxAge: 15552000, includeSubDomains: true }
+        : false,
+    })
+  );
 
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
@@ -54,7 +102,14 @@ export function createApp(options: CreateAppOptions = {}) {
       createAccountRouter(options.pool, options.config, options.authRateLimit)
     );
     app.use("/v1", createCatalogueRouter({ pool: options.pool, config: options.config }));
-    app.use("/v1", createReportsRouter({ pool: options.pool, config: options.config }));
+    app.use(
+      "/v1",
+      createReportsRouter({
+        pool: options.pool,
+        config: options.config,
+        exportRateLimit: options.exportRateLimit,
+      })
+    );
     if (options.storage && options.jobQueue) {
       app.use(
         "/v1/bills",
@@ -64,6 +119,7 @@ export function createApp(options: CreateAppOptions = {}) {
           storage: options.storage,
           jobQueue: options.jobQueue,
           uploadRateLimit: options.uploadRateLimit,
+          exportRateLimit: options.exportRateLimit,
         })
       );
     }

@@ -14,11 +14,32 @@ export interface StoredObjectInfo {
   lastModified: Date;
 }
 
+export interface SignedReadUrlOptions {
+  contentType?: string;
+  disposition?: "inline" | "attachment";
+  filename?: string;
+}
+
+const SAFE_SIGNED_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "application/pdf",
+]);
+
+function sanitizeSignedFilename(filename: string | undefined): string {
+  const cleaned = (filename ?? "file").replace(/[^a-zA-Z0-9._-]/g, "_");
+  return cleaned || "file";
+}
+
 export interface StorageProvider {
   ensureBucket(): Promise<void>;
   putObject(key: string, body: Buffer, contentType: string): Promise<void>;
   getObject(key: string): Promise<Buffer>;
-  getSignedReadUrl(key: string, expiresInSeconds: number): Promise<string>;
+  getSignedReadUrl(
+    key: string,
+    expiresInSeconds: number,
+    options?: SignedReadUrlOptions
+  ): Promise<string>;
   listObjects(prefix: string): Promise<StoredObjectInfo[]>;
   deleteObjects(keys: string[]): Promise<void>;
   close(): Promise<void>;
@@ -87,11 +108,26 @@ export class S3StorageProvider implements StorageProvider {
 
   async getSignedReadUrl(
     key: string,
-    expiresInSeconds: number
+    expiresInSeconds: number,
+    options?: SignedReadUrlOptions
   ): Promise<string> {
+    const safeMime =
+      options?.contentType && SAFE_SIGNED_MIME_TYPES.has(options.contentType)
+        ? options.contentType
+        : options?.contentType
+          ? "application/octet-stream"
+          : undefined;
+    const disposition = options?.disposition
+      ? options.filename
+        ? `${options.disposition}; filename="${sanitizeSignedFilename(options.filename)}"`
+        : options.disposition
+      : undefined;
+
     const cmd = new GetObjectCommand({
       Bucket: this.bucket,
       Key: key,
+      ...(safeMime ? { ResponseContentType: safeMime } : {}),
+      ...(disposition ? { ResponseContentDisposition: disposition } : {}),
     });
     return getSignedUrl(this.client, cmd, { expiresIn: expiresInSeconds });
   }

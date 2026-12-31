@@ -92,8 +92,8 @@
 ---
 
 ## Phase 10: Security Review, Deployment, Demo & README *(Option A Approved — Step 10a Done)*
-- [x] **10(a)** Fix trailing `.0000` UI number display (`"4 bag"`, `"4000 g"`, `"25.00"`, pack sizes) & keep dirty-check/corrections numeric comparison consistent — *Evidence: `apps/web/tests/review-helpers.test.ts` (7/7), `apps/api/tests/bills-review.test.ts` (5/5), `npm run typecheck`, `npx vitest run` (26/26 files, 123/123 tests), Vite web build*
-- [ ] **10(b)** Full security & RLS audit fixes (security headers, rate limits on `/auth/refresh` & `/exports/*`, safe download headers, `npm audit`, GitHub Actions CI with no secrets/Gemini, Playwright login + cross-shop E2E test)
+- [x] **10(a)** Fix trailing `.0000` UI number display (`"4 bag"`, `"4000 g"`, `"25.00"`, pack sizes) & keep dirty-check/corrections numeric comparison consistent — *Evidence: committed `9d4b787`, verified on Bill `#SYN-17` (`final_step_80.png`), `review-helpers.test.ts` (7/7), `npx vitest run` (26/26 files, 123/123 tests)*
+- [x] **10(b)** Full security & RLS audit fixes (security headers, rate limits on `/auth/refresh` & `/exports/*`, safe download headers, `npm audit`, GitHub Actions CI with no secrets/Gemini, Playwright login + cross-shop E2E test) — *Evidence: `security-hardening.test.ts` (3/3), `npx vitest run` (27/27 files, 126/126 tests), `npm run test:e2e` (1/1 passed), `npm run typecheck`, `npm audit` reported in `phase-10.md`*
 - [ ] **10(c)** Add offline `dev` (`26`) vs `test` (`14`) split reporting to `eval/src/run-eval.ts` + tests; **(ask before any call)** run remaining 30 `gemini-3.5-flash-lite` synthetic calls (`gemini-3.8-flash` optional)
 - [ ] **10(d)** *[Deferred — Option A]* Production SPA serving, managed Postgres `BYPASSRLS` adaptation, and production worker deployment (documented as known limits)
 - [ ] **10(e)** Final `README.md` (architecture diagram, setup, screenshots, measured results, honest limits: assumed problem & synthetic bills only) + 3-minute demo script + recorded demo (after testing auto-match on a second Mahalaxmi bill)

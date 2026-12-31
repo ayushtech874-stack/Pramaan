@@ -11,3 +11,5 @@ uploads/
 tmp/
 eval/private/
 eval/results/
+test-results/
+playwright-report/

@@ -19,6 +19,7 @@ import {
   type ExportBillRow,
   type ExportLineItemRow,
 } from "../reports/exports.js";
+import type { ExportRateLimitOptions } from "../reports/routes.js";
 import {
   FileValidationError,
   MAX_BILL_BYTES,
@@ -71,6 +72,7 @@ export interface BillsRouterDeps {
   storage: StorageProvider;
   jobQueue: BillJobQueue;
   uploadRateLimit?: BillsRateLimitOptions;
+  exportRateLimit?: ExportRateLimitOptions;
 }
 
 function extensionForMime(mime: DetectedMimeType): string {
@@ -148,6 +150,15 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
     legacyHeaders: false,
     keyGenerator: (req) => req.auth?.userId ?? req.ip ?? "unknown",
     message: { error: "Too many uploads, please try again later" },
+  });
+
+  const exportLimiter = rateLimit({
+    windowMs: deps.exportRateLimit?.windowMs ?? 15 * 60 * 1000,
+    max: deps.exportRateLimit?.maxAttempts ?? 30,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    keyGenerator: (req) => req.auth?.userId ?? req.ip ?? "unknown",
+    message: { error: "Too many export requests, please try again later" },
   });
 
   const uploadMiddleware = multer({
@@ -406,6 +417,7 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
         is_synthetic_demo: boolean;
         item_count: number;
         first_storage_key: string | null;
+        first_mime_type: string | null;
       }>(
         `SELECT b.id, b.supplier_id, s.name AS supplier_name,
                 b.number, b.bill_date::text,
@@ -438,7 +450,14 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
                   WHERE bf.bill_id = b.id
                   ORDER BY bf.page ASC
                   LIMIT 1
-                ) AS first_storage_key
+                ) AS first_storage_key,
+                (
+                  SELECT bf.mime_type
+                  FROM bill_files bf
+                  WHERE bf.bill_id = b.id
+                  ORDER BY bf.page ASC
+                  LIMIT 1
+                ) AS first_mime_type
          FROM bills b
          LEFT JOIN suppliers s ON s.id = b.supplier_id AND s.shop_id = b.shop_id
          ${whereSql}
@@ -450,10 +469,13 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
     });
 
     const bills = await Promise.all(
-      rows.map(async ({ first_storage_key, ...rest }) => ({
+      rows.map(async ({ first_storage_key, first_mime_type, ...rest }) => ({
         ...rest,
         original_image_url: first_storage_key
-          ? await deps.storage.getSignedReadUrl(first_storage_key, 300)
+          ? await deps.storage.getSignedReadUrl(first_storage_key, 300, {
+              contentType: first_mime_type ?? undefined,
+              disposition: "inline",
+            })
           : null,
       }))
     );
@@ -602,7 +624,11 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
         sizeBytes: f.size_bytes,
         sha256: f.sha256,
         createdAt: f.created_at,
-        signedUrl: await deps.storage.getSignedReadUrl(f.storage_key, 300),
+        signedUrl: await deps.storage.getSignedReadUrl(f.storage_key, 300, {
+          contentType: f.mime_type,
+          disposition: "inline",
+          filename: `bill-file-${f.page}.${extensionForMime(f.mime_type as DetectedMimeType)}`,
+        }),
       }))
     );
 
@@ -615,7 +641,11 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
         height: rp.height,
         sizeBytes: rp.size_bytes,
         createdAt: rp.created_at,
-        signedUrl: await deps.storage.getSignedReadUrl(rp.storage_key, 300),
+        signedUrl: await deps.storage.getSignedReadUrl(rp.storage_key, 300, {
+          contentType: rp.mime_type,
+          disposition: "inline",
+          filename: `bill-page-${rp.page}.png`,
+        }),
       }))
     );
 
@@ -640,6 +670,7 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
     "/:id/export.csv",
     auth,
     ownerOnly,
+    exportLimiter,
     async (req: Request, res: Response) => {
       const idParsed = UuidParamSchema.safeParse(req.params.id);
       if (!idParsed.success) {
@@ -721,6 +752,8 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
       const csv = buildSingleBillCsv(result.bill, result.items);
       const filename = makeSafeBillCsvFilename(result.bill, new Set());
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "no-store");
       res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
       res.send(csv);
     }

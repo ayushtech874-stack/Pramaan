@@ -8,9 +8,11 @@
   ],
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "npm run build --workspace=@pramaan/web && playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.10.0",
     "typescript": "^5.7.2",
     "vitest": "^3.0.5"

@@ -1,8 +1,8 @@
 # Pramaan — Progress Tracker
 
 ## Current Phase
-**Phase 10 — Step 10(a) Complete (UI number display + dirty-check/test verification)**
-*(Approved Phase 10 order: `10(a)` number display [done] → `10(b)` security + Playwright cross-shop E2E + GitHub Actions CI → `10(c)` offline `dev`/`test` split before live Gemini approval → `10(e)` README & 3-min demo script; Deployment Option A chosen — production SPA serving, managed Postgres `BYPASSRLS` adaptation, and production worker deferred as known limits; Phases 8 & 9 deferred to "do later")*
+**Phase 10 — Step 10(b) Complete (Security Hardening, `npm audit`, Playwright E2E & GitHub Actions CI — ready for review before commit)**
+*(Approved Phase 10 order: `10(a)` number display [committed `9d4b787`] → `10(b)` security + Playwright cross-shop E2E + GitHub Actions CI [built & verified] → `10(c)` offline `dev`/`test` split before live Gemini approval → `10(e)` README & 3-min demo script; Deployment Option A chosen — production SPA serving, managed Postgres `BYPASSRLS` adaptation, and production worker deferred as known limits; Phases 8 & 9 deferred to "do later")*
 
 ## Done
 - **Phase 0:** Rules (`AGENTS.md`, `CLAUDE.md`), `docs/spec.md`, `docs/PROGRESS.md`, `docs/CHECKLIST.md`, `docs/journal/`.
@@ -48,8 +48,8 @@
   - **External Dataset Licence Note:** `Divya52/indian-gst-invoices` (Hugging Face) is licensed under **CC-BY-4.0** (attribution required if imported later).
 - **Phases 8–9 (Pharmacy, Hardware):** **Deferred ("do later")** per user decision so v1 Kirana finishes cleanly for summer 2027 internship demos.
 - **Phase 10 Plan (Approved with Option A):**
-  1. **Step 10(a) — Number Display & Polish (Done):** Added `formatQuantityDisplay`, `formatQuantityWithUnit`, `formatDecimalMin2`, and decimal-value comparison in `hasUnsavedBillChanges` (`apps/web/src/lib/review-helpers.ts`), updated `BillReviewPage.tsx` and `ProductsPage.tsx` (`"4 bag"`, `"4000 g"`, `"25.00"`, `"1000 g"`), verified with 26/26 test files (123/123 tests), typecheck, and Vite production build.
-  2. **Step 10(b) — Security Review & Hardening + CI/Playwright E2E (Pending):** Security headers (`helmet`, disable `x-powered-by`), route rate limits on `/v1/auth/refresh` and `/v1/exports/*`, safe download headers on presigned S3 URLs, `npm audit`, GitHub Actions CI (no secrets or Gemini calls), and one Playwright login-and-cross-shop E2E test.
+  1. **Step 10(a) — Number Display & Polish (Committed `9d4b787`):** Added `formatQuantityDisplay`, `formatQuantityWithUnit`, `formatDecimalMin2`, and decimal-value comparison in `hasUnsavedBillChanges` (`apps/web/src/lib/review-helpers.ts`), updated `BillReviewPage.tsx` and `ProductsPage.tsx` (`"4 bag"`, `"4000 g"`, `"25.00"`, `"1000 g"`), verified on screen + 26/26 test files (123/123 tests).
+  2. **Step 10(b) — Security Review & Hardening + CI/Playwright E2E (Built, awaiting commit review):** Added `helmet` CSP/frameguard/referrer/nosniff/`x-powered-by` disable on API (`app.ts`) and matching dev/preview headers in Vite (`vite.config.ts`) keeping bill images (`S3_ENDPOINT`), downloads, and fonts working; added `refreshRateLimiter` (`POST /v1/auth/refresh`) and `exportLimiter` (`GET /v1/exports/*` & `/v1/bills/:id/export.csv`); pinned `ResponseContentType` & `ResponseContentDisposition` on presigned S3 URLs + `X-Content-Type-Options: nosniff` & `Cache-Control: no-store` on CSV/ZIP downloads; audited `npm audit` (no `--force`); added `.github/workflows/ci.yml` and `e2e/login-and-cross-shop.spec.ts` (27/27 Vitest files 126/126 tests + Playwright E2E 1/1 passed).
   3. **Step 10(c) — Offline `dev` (`26`) vs `test` (`14`) Split Reporting (Pending):** Add `--split` and separate `bySplit` reporting to `eval/src/run-eval.ts` + tests offline first; ask user before any live Gemini calls.
   4. **Step 10(d) — Deployment (Option A Chosen, Deferred):** Local demo video + clean `README.md` first; live production serving, managed Postgres `BYPASSRLS` adaptation, and production worker are deferred and documented as known limits.
   5. **Step 10(e) — Final `README.md`, Screenshots & 3-Minute Demo Script (Pending):** Honest framing (problem is assumed, tested on synthetic bills only, no shop pilot).
@@ -70,4 +70,5 @@
 ## Known Problems / Notes
 - **Managed Hosting Note:** `pramaan_auth_definer` uses `NOLOGIN BYPASSRLS`, which works in self-hosted/Docker PostgreSQL. Managed hosts (Supabase, Neon, RDS, Render) often restrict `BYPASSRLS` or `CREATEROLE`; we will adapt role ownership to the managed host's non-superuser owner role during Phase 10 deployment if needed.
 - **Worker Production Guard (`apps/worker/src/config.ts`):** Worker currently throws whenever `NODE_ENV=production`, blocking both mock and synthetic demo modes in production (deferred under Option A).
-- **API Production Security & Topology (`apps/api/src/app.ts`):** HTTP security headers (`helmet`, `x-powered-by`), `/auth/refresh` & `/exports/*` rate limits, and presigned S3 content headers are scheduled for Step 10(b); single-origin static SPA serving for live deployment is deferred under Option A.
+- **API Production Security & Topology (`apps/api/src/app.ts`):** Security headers, `/auth/refresh` & `/exports/*` rate limits, and presigned S3 content headers are active locally; single-origin static SPA serving for live public deployment is deferred under Option A.
+- **`npm audit` Report:** `8 vulnerabilities (4 moderate, 2 high, 2 critical)` overall (or `5 vulnerabilities (3 moderate, 2 high)` with `--omit=dev`) requiring major-version upgrades (`vitest@5`, `bullmq@6.9+`, `sharp@0.35`, `zod@4`); documented in `phase-10.md` without running `npm audit fix --force`.
