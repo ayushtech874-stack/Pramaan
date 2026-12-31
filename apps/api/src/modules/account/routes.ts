@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import type pg from "pg";
+import { z } from "zod";
 import { DeleteAccountSchema } from "@pramaan/shared";
 import type { AppConfig } from "../../config/env.js";
 import { withShopTransaction } from "../../db/pool.js";
@@ -40,7 +41,7 @@ export function createAccountRouter(
       if (!parsed.success) {
         res.status(400).json({
           error: "Validation failed",
-          details: parsed.error.flatten().fieldErrors,
+          details: z.flattenError(parsed.error).fieldErrors,
         });
         return;
       }

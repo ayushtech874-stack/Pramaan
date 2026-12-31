@@ -122,6 +122,37 @@ describe("Phase 1(c): Auth Endpoints, Cookies, CSRF, Rate Limit & DB Checks", ()
       }),
     });
     expect(shortRes.status).toBe(400);
+    const shortBody = (await shortRes.json()) as {
+      error: string;
+      details: Record<string, string[]>;
+    };
+    expect(shortBody.error).toBe("Validation failed");
+    expect(Array.isArray(shortBody.details.password)).toBe(true);
+    expect(shortBody.details.password.length).toBeGreaterThan(0);
+
+    // Bad email/shopName/sector must still return 400 with exact field error keys
+    const badSignupRes = await fetch(`${baseUrl}/v1/auth/signup`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "not-an-email",
+        password: "",
+        shopName: "   ",
+        sector: "invalid-sector",
+      }),
+    });
+    expect(badSignupRes.status).toBe(400);
+    const badSignupBody = (await badSignupRes.json()) as {
+      error: string;
+      details: Record<string, string[]>;
+    };
+    expect(badSignupBody.error).toBe("Validation failed");
+    expect(Object.keys(badSignupBody.details).sort()).toEqual([
+      "email",
+      "password",
+      "sector",
+      "shopName",
+    ]);
 
     const okRes = await fetch(`${baseUrl}/v1/auth/signup`, {
       method: "POST",

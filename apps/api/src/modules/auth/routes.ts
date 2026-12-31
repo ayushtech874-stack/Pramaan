@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import type pg from "pg";
+import { z } from "zod";
 import {
   ChangePasswordSchema,
   LoginSchema,
@@ -96,7 +97,7 @@ export function createAuthRouter(
     if (!parsed.success) {
       res.status(400).json({
         error: "Validation failed",
-        details: parsed.error.flatten().fieldErrors,
+        details: z.flattenError(parsed.error).fieldErrors,
       });
       return;
     }
@@ -160,7 +161,7 @@ export function createAuthRouter(
     if (!parsed.success) {
       res.status(400).json({
         error: "Validation failed",
-        details: parsed.error.flatten().fieldErrors,
+        details: z.flattenError(parsed.error).fieldErrors,
       });
       return;
     }
@@ -307,7 +308,7 @@ export function createAuthRouter(
       if (!parsed.success) {
         res.status(400).json({
           error: "Validation failed",
-          details: parsed.error.flatten().fieldErrors,
+          details: z.flattenError(parsed.error).fieldErrors,
         });
         return;
       }

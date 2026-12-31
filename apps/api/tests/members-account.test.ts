@@ -143,6 +143,13 @@ describe("Phase 1(d): Members, Account Deletion & Migration 002 Lock", () => {
       }),
     });
     expect(shortStaff.status).toBe(400);
+    const shortStaffBody = (await shortStaff.json()) as {
+      error: string;
+      details: Record<string, string[]>;
+    };
+    expect(shortStaffBody.error).toBe("Validation failed");
+    expect(Array.isArray(shortStaffBody.details.temporaryPassword)).toBe(true);
+    expect(shortStaffBody.details.temporaryPassword.length).toBeGreaterThan(0);
 
     // Owner A adds staff
     const createStaff = await fetch(`${baseUrl}/v1/members`, {
@@ -317,6 +324,13 @@ describe("Phase 1(d): Members, Account Deletion & Migration 002 Lock", () => {
       body: JSON.stringify({ password: "deletepass1", confirm: "NO" }),
     });
     expect(badConfirm.status).toBe(400);
+    const badConfirmBody = (await badConfirm.json()) as {
+      error: string;
+      details: Record<string, string[]>;
+    };
+    expect(badConfirmBody.error).toBe("Validation failed");
+    expect(Array.isArray(badConfirmBody.details.confirm)).toBe(true);
+    expect(badConfirmBody.details.confirm.length).toBeGreaterThan(0);
 
     // Wrong password -> 401
     const badPw = await fetch(`${baseUrl}/v1/account`, {

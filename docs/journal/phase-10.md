@@ -143,6 +143,9 @@ Running `npm audit` (without `--force`) reported:
   - `npm audit` dropped from `8` total (`5` prod) to **`7` total (`4` moderate, `1` high, `2` critical)** and **`4` prod (`3` moderate, `1` high)**.
 - **Worker `bullmq` Upgrade (`^5.78.0` → `^6.9.13`):**
   - `@pramaan/worker` previously lagged on BullMQ v5 (bringing in vulnerable `cron-parser` and `semver`), while `@pramaan/api` already used `6.9.6`.
-  - None of the worker modules use removed v5 methods (`waitUntilReady`, `blockingClient`, `repeat`, or `debounce`). Typecheck, `27` Vitest files (`126` tests), Vite build, and Playwright E2E all passed; `npm audit --omit=dev` dropped to **`1 high severity vulnerability` (`zod` only)**.
+  - None of the worker modules use removed v5 methods (`waitUntilReady`, `blockingClient`, `repeat`, or `debounce`). Typecheck, `27` Vitest files (`126` tests), Vite build, and Playwright E2E all passed; `npm audit --omit=dev` dropped to **`1 high severity vulnerability` (`zod` only)**; CI run `53048364006` passed.
+- **`zod` Upgrade (`^3.24.1` → `^4.6.7`):**
+  - Upgraded across `@pramaan/shared`, `@pramaan/api`, `@pramaan/worker`, and `@pramaan/eval`. Replaced `.flatten().fieldErrors` in `auth/routes.ts`, `account/routes.ts`, and `members/routes.ts` with `z.flattenError(parsed.error).fieldErrors`.
+  - Verified exact `{ error: "Validation failed", details: { ...fieldErrors } }` `400` responses in `auth.test.ts` and `members-account.test.ts` (`email`, `password`, `shopName`, `sector`, `temporaryPassword`, `confirm`). All `27` Vitest files (`126` tests), typecheck, Vite build, and Playwright E2E passed, and `npm audit --omit=dev` dropped to **`0 vulnerabilities`**.
 
 
