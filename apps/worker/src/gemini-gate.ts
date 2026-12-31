@@ -233,8 +233,14 @@ export async function callGeminiOnRenderedPages(params: {
       );
     }
     const msg = err instanceof Error ? err.message : String(err);
+    const cause =
+      err instanceof Error && "cause" in err && err.cause
+        ? err.cause instanceof Error
+          ? ` (${(err.cause as Error & { code?: string }).code ?? ""} ${err.cause.message})`.trim()
+          : ` (${String(err.cause)})`
+        : "";
     throw new GeminiExtractionError(
-      `Gemini request failed: ${redactApiKey(msg, params.apiKey)}`
+      `Gemini request failed: ${redactApiKey(`${msg}${cause ? ` ${cause}` : ""}`, params.apiKey)}`
     );
   } finally {
     clearTimeout(timer);
