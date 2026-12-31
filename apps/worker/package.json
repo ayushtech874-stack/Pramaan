@@ -13,7 +13,7 @@
     "@aws-sdk/client-s3": "^3.750.0",
     "@napi-rs/canvas": "^1.2.1",
     "@pramaan/shared": "*",
-    "bullmq": "^5.78.0",
+    "bullmq": "^6.9.13",
     "ioredis": "^5.11.1",
     "pdfjs-dist": "^6.5.438",
     "pg": "^8.14.1",

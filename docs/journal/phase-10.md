@@ -141,5 +141,8 @@ Running `npm audit` (without `--force`) reported:
   - Release notes (`0.34`–`0.35`): Requires Node `>= 20.9.0` (we run Node `24.18.1` locally and `22` in CI), removes postinstall source-build script, drops deprecated `failOnError` constructor option / `paletteBitDepth` / `sharpen` options, adds `limitInputChannels: 5`, and patches upstream `libvips`/`libheif`/`librsvg` CVEs (`GHSA-f88m-g3jw-g9cj`, `GHSA-rgj7-g3m4-5g8c`, `GHSA-wq5f-xc86-pv6w`).
   - None of Pramaan's `sharp` call sites (`file-validation.ts`, `media.ts`, `generate-synthetic.ts`) use any removed option. All `27` Vitest files (`126` tests), `typecheck`, Vite build, and Playwright E2E pass after upgrading `sharp` only.
   - `npm audit` dropped from `8` total (`5` prod) to **`7` total (`4` moderate, `1` high, `2` critical)** and **`4` prod (`3` moderate, `1` high)**.
+- **Worker `bullmq` Upgrade (`^5.78.0` → `^6.9.13`):**
+  - `@pramaan/worker` previously lagged on BullMQ v5 (bringing in vulnerable `cron-parser` and `semver`), while `@pramaan/api` already used `6.9.6`.
+  - None of the worker modules use removed v5 methods (`waitUntilReady`, `blockingClient`, `repeat`, or `debounce`). Typecheck, `27` Vitest files (`126` tests), Vite build, and Playwright E2E all passed; `npm audit --omit=dev` dropped to **`1 high severity vulnerability` (`zod` only)**.
 
 

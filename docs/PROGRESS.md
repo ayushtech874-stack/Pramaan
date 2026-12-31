@@ -1,8 +1,8 @@
 # Pramaan — Progress Tracker
 
 ## Current Phase
-**Phase 10 — CI Green (`cbe4baf`); `sharp@^0.35.6` Patched Upgrade Tested (awaiting review before commit / next upgrade)**
-*(Approved Phase 10 order: `10(a)` committed `9d4b787`; `10(b)` committed `cbe4baf` & GitHub Actions CI run `53046108147` green; `sharp` upgraded to `^0.35.6` and tested; `zod`/`bullmq`/`vitest` breaking-change impact analyzed below without upgrading yet; `10(c)` offline `dev`/`test` split next; Deployment Option A chosen; Phases 8 & 9 deferred to "do later")*
+**Phase 10 — Dependency Security Upgrades (`sharp@0.35.6` & `bullmq@6.9.13` tested; awaiting CI green before `zod`)**
+*(Approved Phase 10 order: `10(a)` committed `9d4b787`; `10(b)` committed `cbe4baf`; `sharp@0.35.6` committed `e342a00`; `@pramaan/worker` `bullmq@^6.9.13` tested locally & pushed; `zod` and `vitest` next; `10(c)` offline `dev`/`test` split after audit upgrades; Deployment Option A chosen; Phases 8 & 9 deferred to "do later")*
 
 ## Done
 - **Phase 0:** Rules (`AGENTS.md`, `CLAUDE.md`), `docs/spec.md`, `docs/PROGRESS.md`, `docs/CHECKLIST.md`, `docs/journal/`.
@@ -71,4 +71,4 @@
 - **Managed Hosting Note:** `pramaan_auth_definer` uses `NOLOGIN BYPASSRLS`, which works in self-hosted/Docker PostgreSQL. Managed hosts (Supabase, Neon, RDS, Render) often restrict `BYPASSRLS` or `CREATEROLE`; we will adapt role ownership to the managed host's non-superuser owner role during Phase 10 deployment if needed.
 - **Worker Production Guard (`apps/worker/src/config.ts`):** Worker currently throws whenever `NODE_ENV=production`, blocking both mock and synthetic demo modes in production (deferred under Option A).
 - **API Production Security & Topology (`apps/api/src/app.ts`):** Security headers, `/auth/refresh` & `/exports/*` rate limits, and presigned S3 content headers are active locally; single-origin static SPA serving for live public deployment is deferred under Option A.
-- **`npm audit` Report:** After upgrading `sharp` to `^0.35.6` (`libvips 8.18.8`), vulnerabilities dropped to `7 vulnerabilities (4 moderate, 1 high, 2 critical)` overall and `4 vulnerabilities (3 moderate, 1 high)` with `--omit=dev` (`zod` v4, `bullmq` v6 in worker, `vitest` v5 dev-only); zero `--force` run. Remaining unpatched items will be documented in `README.md` or upgraded step-by-step after review.
+- **`npm audit` Report:** After upgrading `sharp` (`^0.35.6`) and worker `bullmq` (`^6.9.13`), runtime audit (`npm audit --omit=dev`) dropped to **`1 high severity vulnerability` (`zod`)**. `zod` and `vitest` upgrades follow one at a time after CI confirmation.
