@@ -64,5 +64,6 @@ export type DeleteAccountInput = z.infer<typeof DeleteAccountSchema>;
 export * from "./allowlist.js";
 export * from "./checks.js";
 export * from "./extraction.js";
+export * from "./migrations.js";
 export * from "./reports.js";
 export * from "./units.js";

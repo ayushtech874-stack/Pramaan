@@ -69,7 +69,7 @@
 ## Phase 7: Synthetic Demo (Real-Bill Pilot Deferred)
 - [x] **Step 7(a)**: Keep `001`–`010` unchanged; generate 30 new harder synthetic bills (`011`–`040` across 5+ suppliers, 3 months, Hindi, blur, rotation, `"handwriting-style"`, deliberate errors) + committed SHA-256 `synthetic-allowlist.json` + overlap & hash-match tests (no API calls) (**102/102 total Vitest tests passing**)
 - [x] **Step 7(b)**: Connect Gemini free tier to worker **strictly** for SHA-256 allowlisted synthetic files (impossible in `NODE_ENV=production`; every file of bill allowlisted; pages from verified bytes; failed call/parse -> `failed` with no mock fallback; no auto-retry on `429`; daily cap + result reuse; never log key) + tests (**109/109**)
-- [x] **Step 7(b) follow-up**: Fix RGBA/margin blur check (`computeImageBlurScore`, `BLUR_LAPLACIAN_VARIANCE_THRESHOLD = 1500` on `dev`, untested on real photos), full bill display (read-only approved + phone cards + `"-"` + `item_count`), and owner-only per-bill CSV / all-items CSV / ZIP exports + tests
+- [x] **Step 7(b) follow-up**: Fix RGBA/margin blur check (`computeImageBlurScore`, `BLUR_LAPLACIAN_VARIANCE_THRESHOLD = 1500` on `dev`, untested on real photos; not a clean held-out test since top 8 tiles was tuned after seeing scores), full bill display (read-only approved + phone cards + `"-"` + `item_count`), owner-only per-bill CSV / all-items CSV / ZIP exports, and migration `009` + API/worker pending-migration startup guard + tests
 - [ ] **[Pending — Real-Bill Pilot]** Run pilot with at least one kirana shop (with consent) when a local/private model or paid tier is chosen
 - [ ] **[Your Task]** Answer Phase 7 journal questions
 

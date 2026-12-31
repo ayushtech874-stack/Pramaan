@@ -1,10 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { listMigrationFiles } from "@pramaan/shared";
 import pg from "pg";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MIGRATIONS_DIR = path.resolve(__dirname, "../../migrations");
+export const MIGRATIONS_DIR = path.resolve(__dirname, "../../migrations");
 
 /**
  * Escapes a PostgreSQL string literal safely for DDL statements that do not accept $1 parameters
@@ -35,9 +36,7 @@ export async function runMigrations(
       );
     `);
 
-    const files = (await fs.readdir(MIGRATIONS_DIR))
-      .filter((f) => f.endsWith(".sql"))
-      .sort();
+    const files = await listMigrationFiles(MIGRATIONS_DIR);
 
     for (const file of files) {
       const existing = await pool.query(

@@ -87,3 +87,6 @@ flowchart LR
    - `GET /v1/exports/items.csv`: one row per item across all filtered bills (no repeated bill totals, so Excel `SUM()` stays accurate).
    - `GET /v1/exports/bills.zip`: one CSV per filtered bill inside a Deflate ZIP archive with sanitized unique filenames and a `100`-bill cap.
    - All exports stay owner-only (`403` for `staff`), shop-isolated by RLS, UTF-8 BOM prefixed for Excel Hindi text, and formula-guarded on text cells only.
+4. **Pending-migration startup guard (`009_schema_migrations_read_grant.sql`, `packages/shared/src/migrations.ts`, `server.ts`, `worker/src/index.ts`):**
+   - Added migration `009` granting read-only `SELECT` on `schema_migrations` to `pramaan_app`.
+   - Shared `assertNoPendingMigrations(pool, migrationsDir, serviceName)` runs at API and worker startup: if any `.sql` file in `apps/api/migrations` is unapplied (or `schema_migrations` is missing/unreadable), startup refuses with exit code `1` and prints `node --env-file=.env --import tsx apps/api/src/db/migrate.ts` without auto-applying anything.
