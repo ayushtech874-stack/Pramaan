@@ -139,17 +139,35 @@ export interface ExtractionRunRow {
   output_tokens: number;
   cost_usd: string;
   latency_ms: number;
-  raw_output: { isMock?: boolean } | null;
+  raw_output: { isMock?: boolean; isSyntheticAllowlisted?: boolean } | null;
   status: string;
   error: string | null;
   created_at: string;
 }
 
-export function isBillMockFromRuns(runs: Array<{ model: string; status: string; raw_output: { isMock?: boolean } | null }>): boolean {
+export function isBillMockFromRuns(
+  runs: Array<{ model: string; status: string; raw_output: { isMock?: boolean } | null }>
+): boolean {
   return runs.some(
     (r) =>
       r.status === "ok" &&
       (r.model === "mock-phase3" || r.raw_output?.isMock === true)
+  );
+}
+
+export function isSyntheticDemoFromRuns(
+  runs: Array<{
+    model: string;
+    status: string;
+    raw_output: { isMock?: boolean; isSyntheticAllowlisted?: boolean } | null;
+  }>
+): boolean {
+  if (isBillMockFromRuns(runs)) return false;
+  return runs.some(
+    (r) =>
+      r.status === "ok" &&
+      r.raw_output?.isMock === false &&
+      r.raw_output?.isSyntheticAllowlisted === true
   );
 }
 

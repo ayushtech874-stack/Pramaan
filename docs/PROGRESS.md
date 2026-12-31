@@ -1,8 +1,8 @@
 # Pramaan — Progress Tracker
 
 ## Current Phase
-**Phase 7 — Step 7(a) complete (102/102 tests passing, typecheck & web build verified); awaiting user image check before Step 7(b)**
-*(Phase 0–4 closed; Phase 5 built and verified 97/97, pending user phone check; Phase 2 real bills and `gemini-3.8-flash` pending)*
+**Phase 7 — Step 7(b) complete (worker synthetic-allowlist Gemini gate built & verified with mocked HTTP; zero real calls); awaiting user review before any real call**
+*(Phase 0–4 closed; Phase 5–6 built & verified; Phase 7(a) committed locally (`ac651b0`), push blocked by GitHub secret-scanning on `.env.example:35` in commit `05de226`; Phase 2 real bills and `gemini-3.8-flash` pending)*
 
 ## Done
 - **Phase 0:** Rules (`AGENTS.md`, `CLAUDE.md`), `docs/spec.md`, `docs/PROGRESS.md`, `docs/CHECKLIST.md`, `docs/journal/`.

@@ -68,7 +68,7 @@
 
 ## Phase 7: Synthetic Demo (Real-Bill Pilot Deferred)
 - [x] **Step 7(a)**: Keep `001`–`010` unchanged; generate 30 new harder synthetic bills (`011`–`040` across 5+ suppliers, 3 months, Hindi, blur, rotation, `"handwriting-style"`, deliberate errors) + committed SHA-256 `synthetic-allowlist.json` + overlap & hash-match tests (no API calls) (**102/102 total Vitest tests passing**)
-- [ ] **Step 7(b)**: Connect Gemini free tier to worker **strictly** for SHA-256 allowlisted synthetic files (impossible in `NODE_ENV=production`; every file of bill allowlisted; pages from verified bytes; failed call/parse -> `failed` with no mock fallback; no auto-retry on `429`; daily cap + result reuse; never log key) + tests
+- [x] **Step 7(b)**: Connect Gemini free tier to worker **strictly** for SHA-256 allowlisted synthetic files (impossible in `NODE_ENV=production`; every file of bill allowlisted; pages from verified bytes; failed call/parse -> `failed` with no mock fallback; no auto-retry on `429`; daily cap + result reuse; never log key) + tests (**106/106 total Vitest tests passing**)
 - [ ] **[Pending — Real-Bill Pilot]** Run pilot with at least one kirana shop (with consent) when a local/private model or paid tier is chosen
 - [ ] **[Your Task]** Answer Phase 7 journal questions
 

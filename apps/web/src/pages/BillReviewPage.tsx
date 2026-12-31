@@ -4,6 +4,7 @@ import { apiFetch } from "../lib/auth";
 import {
   findLineDetailById,
   formatBaseQuantityWithUnit,
+  getBillOriginBanner,
   hasUnsavedBillChanges,
 } from "../lib/review-helpers";
 
@@ -131,6 +132,7 @@ interface BillDetailResponse {
     status: string;
   }>;
   isMock: boolean;
+  isSyntheticDemo?: boolean;
 }
 
 const TAX_MODE_TEXT: Record<ChecksSummary["taxMode"], string> = {
@@ -541,15 +543,22 @@ export function BillReviewPage() {
         </span>
       </div>
 
-      {data.isMock && (
-        <div
-          role="status"
-          className="flex items-start gap-2 rounded-xl border border-amber-400 bg-amber-50 p-3 text-sm font-semibold text-amber-950"
-        >
-          <span aria-hidden="true">🧪</span>
-          <span>Sample data, not read from your bill</span>
-        </div>
-      )}
+      {(() => {
+        const originBanner = getBillOriginBanner({
+          isMock: data.isMock,
+          isSyntheticDemo: data.isSyntheticDemo,
+        });
+        if (!originBanner) return null;
+        return (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-xl border border-amber-400 bg-amber-50 p-3 text-sm font-semibold text-amber-950"
+          >
+            <span aria-hidden="true">🧪</span>
+            <span>{originBanner}</span>
+          </div>
+        );
+      })()}
 
       {data.possibleDuplicates.length > 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">

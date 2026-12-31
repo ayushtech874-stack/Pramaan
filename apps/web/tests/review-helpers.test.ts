@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   findLineDetailById,
   formatBaseQuantityWithUnit,
+  getBillOriginBanner,
   hasUnsavedBillChanges,
 } from "../src/lib/review-helpers";
 
@@ -105,5 +106,17 @@ describe("Phase 5(c): Review Screen Helpers (id-only lookup, dirty check, base_u
         },
       ])
     ).toBe(true);
+  });
+
+  it("returns 'Synthetic demo bill' for live synthetic results and 'Sample data, not read from your bill' for mock results", () => {
+    expect(
+      getBillOriginBanner({ isMock: false, isSyntheticDemo: true })
+    ).toBe("Synthetic demo bill");
+    expect(
+      getBillOriginBanner({ isMock: true, isSyntheticDemo: false })
+    ).toBe("Sample data, not read from your bill");
+    expect(
+      getBillOriginBanner({ isMock: false, isSyntheticDemo: false })
+    ).toBeNull();
   });
 });

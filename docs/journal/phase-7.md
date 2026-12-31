@@ -57,3 +57,16 @@ flowchart LR
 - **2–6 items per bill & spelling variants:** Repeated products across bills from the same supplier use realistic spelling variants (`AMUL TAAZA 500ML` / `Amul Taza 500 ml`, `Tata Salt 1kg` / `TATA SALT 1 KG`, etc.).
 - **Hindi bills:** Always `style: "printed"` (never `"handwriting-style"`).
 - **Planted errors (`PLANTED_BILL_ERRORS`):** Listed in one place (`015` `LINE_AMOUNT`, `022` `BILL_TOTAL`, `028` `TAX_SPLIT`, `033` `GSTIN_FORMAT`, `036` `BILL_DATE`) and verified via `runBillConsistencyChecks` in `eval/tests/synthetic.test.ts` (all normal bills have 0 failures; each planted bill flags its intended check; `015` is not misread as `tax-inclusive`).
+
+---
+
+## Step 7(b): Synthetic-Allowlist Gemini Worker Gate
+
+1. **What was built and why:**
+   - Moved `EXTRACTION_PROMPT`, `PROMPT_VERSION`, `PARSER_VERSION`, and `parseExtractionOutput` into `packages/shared/src/extraction.ts` so `eval/` and `apps/worker/` share one contract and parser.
+   - Created `apps/worker/src/gemini-gate.ts` with `isLiveGeminiPermitted`, `verifyAllowlistedBillBytes`, `RedisDailyCallLimiter` / `InMemoryDailyCallLimiter`, `redactApiKey`, and `callGeminiOnRenderedPages`.
+   - Updated `apps/worker/src/processor.ts` and `apps/worker/src/index.ts` so allowlisted synthetic bills (where **every** file's downloaded-byte SHA-256 is in `SYNTHETIC_ALLOWLIST` and `NODE_ENV !== "production"`) can run Gemini extraction, reuse saved `extraction_runs` for the same `(fileHashes, model, prompt_version, parser_version)`, enforce the daily call cap, and mark failures (`429`, cap exceeded, invalid output) as `failed` via BullMQ `UnrecoverableError` (zero mock fallback, zero automatic retries, zero stuck-job recovery).
+2. **Security & failure-mode points:**
+   - `NODE_ENV=production` makes live Gemini impossible both at startup (`loadWorkerConfig`) and inside the gate (`isLiveGeminiPermitted` + `callGeminiOnRenderedPages`).
+   - Only PNG pages rendered from the verified downloaded bytes are ever sent to Gemini; non-allowlisted or mixed bills stay on the local mock path.
+   - `redactApiKey` scrubs `GEMINI_API_KEY` from any thrown error before saving `bills.error_message` or `extraction_runs.error`.

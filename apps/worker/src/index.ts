@@ -2,6 +2,11 @@ import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import pg from "pg";
 import { loadWorkerConfig } from "./config.js";
+import {
+  RedisDailyCallLimiter,
+  isLiveGeminiPermitted,
+  type SyntheticGeminiGateConfig,
+} from "./gemini-gate.js";
 import { processExtractBillJob, type ExtractBillJobData } from "./processor.js";
 import { S3WorkerStorageProvider } from "./storage.js";
 import {
@@ -22,6 +27,15 @@ const storage = new S3WorkerStorageProvider({
 const queueConn = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
 const workerConn = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
 
+const geminiGate: SyntheticGeminiGateConfig = {
+  nodeEnv: env.NODE_ENV,
+  enableSyntheticGemini: env.GEMINI_DEMO_SYNTHETIC_ONLY,
+  apiKey: env.GEMINI_API_KEY,
+  model: env.GEMINI_MODEL,
+  dailyCallCap: env.GEMINI_DAILY_CALL_CAP,
+  limiter: new RedisDailyCallLimiter(queueConn),
+};
+
 const queue = new Queue<ExtractBillJobData>("extract-bill", {
   connection: queueConn,
 });
@@ -29,7 +43,7 @@ const queue = new Queue<ExtractBillJobData>("extract-bill", {
 const worker = new Worker<ExtractBillJobData>(
   "extract-bill",
   async (job) => {
-    return processExtractBillJob({ pool, storage, data: job.data });
+    return processExtractBillJob({ pool, storage, data: job.data, geminiGate });
   },
   { connection: workerConn, concurrency: 3 }
 );
@@ -46,7 +60,13 @@ const stuckTimer = setInterval(() => {
   });
 }, 60_000);
 
-console.log("Pramaan worker listening on queue 'extract-bill' (Phase 3 MOCK mode)");
+console.log(
+  `Pramaan worker listening on queue 'extract-bill' (${
+    isLiveGeminiPermitted(geminiGate)
+      ? `synthetic-allowlist Gemini demo mode: ${geminiGate.model}, cap ${geminiGate.dailyCallCap}/day`
+      : "MOCK mode"
+  })`
+);
 
 async function shutdown() {
   clearInterval(stuckTimer);

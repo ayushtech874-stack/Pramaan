@@ -27,6 +27,7 @@ import {
   collectLineItemCorrections,
   computeChecksForBill,
   isBillMockFromRuns,
+  isSyntheticDemoFromRuns,
   loadPossibleDuplicates,
   resolveLineItemForPatch,
   resolveOrCreateSupplier,
@@ -553,6 +554,7 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
       const checksSummary = computeChecksForBill(sector, bill, itemsRes.rows);
       const possibleDuplicates = await loadPossibleDuplicates(client, bill);
       const isMock = isBillMockFromRuns(runsRes.rows);
+      const isSyntheticDemo = isSyntheticDemoFromRuns(runsRes.rows);
 
       return {
         bill,
@@ -563,6 +565,7 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
         checksSummary,
         possibleDuplicates,
         isMock,
+        isSyntheticDemo,
       };
     });
 
@@ -605,6 +608,7 @@ export function createBillsRouter(deps: BillsRouterDeps): Router {
       checksSummary: detail.checksSummary,
       possibleDuplicates: detail.possibleDuplicates,
       isMock: detail.isMock,
+      isSyntheticDemo: detail.isSyntheticDemo,
     });
   });
 

@@ -39,6 +39,23 @@ export interface ReviewHeaderSnapshot {
 }
 
 /**
+ * Returns the banner label to display on the review screen for mock or
+ * synthetic-demo extractions, or null for ordinary bills.
+ */
+export function getBillOriginBanner(flags: {
+  isMock: boolean;
+  isSyntheticDemo?: boolean;
+}): "Sample data, not read from your bill" | "Synthetic demo bill" | null {
+  if (flags.isMock) {
+    return "Sample data, not read from your bill";
+  }
+  if (flags.isSyntheticDemo) {
+    return "Synthetic demo bill";
+  }
+  return null;
+}
+
+/**
  * Matches a form row to its saved backend line item strictly by `id`.
  * Never falls back to array index so unsaved or reordered rows cannot borrow another item's match.
  */

@@ -1,6 +1,22 @@
 import crypto from "node:crypto";
+import {
+  PARSER_VERSION,
+  PROMPT_VERSION,
+  type ExtractionResult,
+} from "@pramaan/shared";
+import { UnrecoverableError } from "bullmq";
 import type pg from "pg";
 import { withShopTransaction } from "./db.js";
+import {
+  GeminiCapExceededError,
+  GeminiExtractionError,
+  GeminiRateLimitError,
+  callGeminiOnRenderedPages,
+  isLiveGeminiPermitted,
+  redactApiKey,
+  verifyAllowlistedBillBytes,
+  type SyntheticGeminiGateConfig,
+} from "./gemini-gate.js";
 import { renderBillFilesToPngPages } from "./media.js";
 import type { WorkerStorageProvider } from "./storage.js";
 
@@ -62,10 +78,14 @@ export async function processExtractBillJob(deps: {
   pool: pg.Pool;
   storage: WorkerStorageProvider;
   data: ExtractBillJobData;
+  geminiGate?: SyntheticGeminiGateConfig;
 }): Promise<ProcessResult> {
-  const { pool, storage, data } = deps;
+  const { pool, storage, data, geminiGate } = deps;
   const { shopId, billId } = data;
   const startedAt = Date.now();
+  let activeModel = "mock-phase3";
+  let liveModeEntered = false;
+  let uploadedRenderedKeys: string[] = [];
 
   // 1. Claim bill if it is in uploaded/failed/processing
   const claim = await withShopTransaction(pool, shopId, async (client) => {
@@ -385,8 +405,238 @@ export async function processExtractBillJob(deps: {
         sizeBytes: rp.sizeBytes,
       });
     }
+    uploadedRenderedKeys = uploadedRendered.map((r) => r.storageKey);
 
-    // 4. Commit MOCK extraction + derived pages atomically with status guard + delete guard
+    // 4. Synthetic-only Gemini gate:
+    //    - NODE_ENV=production NEVER allows live calls.
+    //    - EVERY downloaded file's SHA-256 must match SYNTHETIC_ALLOWLIST.
+    //    - Only PNG pages rendered from those verified bytes are sent.
+    //    - Failures / 429 / cap exceeded mark the bill failed (no mock fallback, no auto-retry).
+    const allowCheck = verifyAllowlistedBillBytes(downloadedFiles);
+    if (allowCheck.allAllowlisted && isLiveGeminiPermitted(geminiGate)) {
+      activeModel = geminiGate.model;
+      liveModeEntered = true;
+
+      const fileHashesJson = JSON.stringify(allowCheck.fileHashes);
+      const cachedRun = await withShopTransaction(pool, shopId, async (client) => {
+        const res = await client.query<{
+          id: string;
+          raw_output: { extracted?: ExtractionResult } | null;
+        }>(
+          `SELECT id, raw_output
+           FROM extraction_runs
+           WHERE status = 'ok'
+             AND model = $1
+             AND prompt_version = $2
+             AND parser_version = $3
+             AND raw_output->>'isMock' = 'false'
+             AND raw_output->'fileHashes' = $4::jsonb
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [geminiGate.model, PROMPT_VERSION, PARSER_VERSION, fileHashesJson]
+        );
+        return res.rows[0] ?? null;
+      });
+
+      let extracted: ExtractionResult;
+      let inputTokens = 0;
+      let outputTokens = 0;
+      let costUsd = 0;
+      let reusedFromRunId: string | null = null;
+
+      if (cachedRun?.raw_output?.extracted) {
+        extracted = cachedRun.raw_output.extracted;
+        reusedFromRunId = cachedRun.id;
+      } else {
+        const capCheck = await geminiGate.limiter.tryConsume(
+          geminiGate.dailyCallCap
+        );
+        if (!capCheck.allowed) {
+          throw new GeminiCapExceededError(capCheck.used, capCheck.cap);
+        }
+
+        const liveResult = await callGeminiOnRenderedPages({
+          nodeEnv: geminiGate.nodeEnv,
+          apiKey: geminiGate.apiKey,
+          model: geminiGate.model,
+          renderedPages,
+          timeoutMs: geminiGate.timeoutMs,
+          fetchFn: geminiGate.fetchFn,
+        });
+        extracted = liveResult.data;
+        inputTokens = liveResult.inputTokens;
+        outputTokens = liveResult.outputTokens;
+        costUsd = liveResult.costUsd;
+      }
+
+      const commitLive = await withShopTransaction(pool, shopId, async (client) => {
+        const guard = await client.query<{ status: string }>(
+          "SELECT status FROM bills WHERE id = $1 FOR UPDATE",
+          [billId]
+        );
+        if (guard.rowCount === 0) return "deleted_mid_job" as const;
+        if (
+          guard.rows[0].status !== "uploaded" &&
+          guard.rows[0].status !== "processing"
+        ) {
+          return "protected" as const;
+        }
+
+        await client.query("DELETE FROM line_items WHERE bill_id = $1", [billId]);
+        await client.query(
+          `INSERT INTO pending_file_deletions (shop_id, storage_key)
+           SELECT $1, storage_key FROM bill_rendered_pages WHERE bill_id = $2
+           ON CONFLICT (storage_key) DO NOTHING`,
+          [shopId, billId]
+        );
+        await client.query("DELETE FROM bill_rendered_pages WHERE bill_id = $1", [
+          billId,
+        ]);
+
+        for (const ur of uploadedRendered) {
+          await client.query(
+            `INSERT INTO bill_rendered_pages (
+               shop_id, bill_id, page, storage_key, mime_type, width, height, size_bytes
+             ) VALUES ($1, $2, $3, $4, 'image/png', $5, $6, $7)`,
+            [
+              shopId,
+              billId,
+              ur.page,
+              ur.storageKey,
+              ur.width,
+              ur.height,
+              ur.sizeBytes,
+            ]
+          );
+        }
+
+        let supplierId: string | null = null;
+        const supName = extracted.supplier.name?.trim();
+        if (supName) {
+          const existingSup = await client.query<{ id: string }>(
+            `SELECT id FROM suppliers
+             WHERE LOWER(TRIM(name)) = LOWER($1)
+             LIMIT 1`,
+            [supName]
+          );
+          if (existingSup.rows[0]) {
+            supplierId = existingSup.rows[0].id;
+          } else {
+            const insSup = await client.query<{ id: string }>(
+              `INSERT INTO suppliers (shop_id, name, gstin)
+               VALUES ($1, $2, $3)
+               RETURNING id`,
+              [shopId, supName, extracted.supplier.gstin ?? null]
+            );
+            supplierId = insSup.rows[0].id;
+          }
+        }
+
+        for (let idx = 0; idx < extracted.items.length; idx++) {
+          const item = extracted.items[idx];
+          await client.query(
+            `INSERT INTO line_items (
+               shop_id, bill_id, row_index, raw_name, quantity, free_quantity,
+               unit, rate, discount, tax_rate, tax_amount, amount,
+               batch, expiry, boxes, metadata
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6,
+               $7, $8, $9, $10, $11, $12,
+               $13, $14, $15, $16
+             )`,
+            [
+              shopId,
+              billId,
+              idx,
+              item.raw_name,
+              item.quantity,
+              item.free_quantity,
+              item.unit,
+              item.rate,
+              item.discount,
+              item.tax_rate,
+              item.tax_amount,
+              item.amount,
+              item.batch,
+              item.expiry,
+              item.bbox ? JSON.stringify(item.bbox) : null,
+              JSON.stringify({
+                isMock: false,
+                isSyntheticAllowlisted: true,
+                fixtureIds: allowCheck.fixtureIds,
+                reusedFromRunId,
+              }),
+            ]
+          );
+        }
+
+        await client.query(
+          `UPDATE bills
+           SET supplier_id = $2,
+               number = $3,
+               bill_date = $4,
+               taxable = $5,
+               cgst = $6,
+               sgst = $7,
+               igst = $8,
+               other = $9,
+               round_off = $10,
+               total = $11,
+               status = 'needs_review',
+               updated_at = now()
+           WHERE id = $1 AND status IN ('uploaded', 'processing')`,
+          [
+            billId,
+            supplierId,
+            extracted.bill.number,
+            extracted.bill.date,
+            extracted.totals.taxable,
+            extracted.totals.cgst,
+            extracted.totals.sgst,
+            extracted.totals.igst,
+            extracted.totals.other,
+            extracted.totals.round_off,
+            extracted.totals.total,
+          ]
+        );
+
+        await client.query(
+          `INSERT INTO extraction_runs (
+             shop_id, bill_id, model, prompt_version, parser_version,
+             input_tokens, output_tokens, cost_usd, latency_ms, raw_output, status
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'ok')`,
+          [
+            shopId,
+            billId,
+            geminiGate.model,
+            PROMPT_VERSION,
+            PARSER_VERSION,
+            inputTokens,
+            outputTokens,
+            costUsd.toFixed(6),
+            Date.now() - startedAt,
+            JSON.stringify({
+              isMock: false,
+              isSyntheticAllowlisted: true,
+              fileHashes: allowCheck.fileHashes,
+              fixtureIds: allowCheck.fixtureIds,
+              reusedFromRunId,
+              extracted,
+            }),
+          ]
+        );
+
+        return "ok" as const;
+      });
+
+      if (commitLive !== "ok") {
+        await storage.deleteObjects(uploadedRenderedKeys).catch(() => undefined);
+        return { outcome: "skipped", reason: commitLive };
+      }
+      return { outcome: "processed" };
+    }
+
+    // 5. Commit MOCK extraction + derived pages atomically with status guard + delete guard
     const mockRawOutput = {
       isMock: true,
       warning: "MOCK EXTRACTION (Phase 3/4) — do not treat as real bill data",
@@ -492,28 +742,56 @@ export async function processExtractBillJob(deps: {
     }
     return { outcome: "processed" };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    if (uploadedRenderedKeys.length > 0) {
+      await storage.deleteObjects(uploadedRenderedKeys).catch(() => undefined);
+    }
+
+    const rawMessage = err instanceof Error ? err.message : String(err);
+    const safeMessage = redactApiKey(rawMessage, geminiGate?.apiKey).slice(0, 500);
+    const errorCode =
+      err instanceof GeminiRateLimitError
+        ? err.errorCode
+        : err instanceof GeminiCapExceededError
+          ? err.errorCode
+          : "EXTRACTION_FAILED";
+
     await withShopTransaction(pool, shopId, async (client) => {
       const upd = await client.query(
         `UPDATE bills
          SET status = 'failed',
-             error_code = 'EXTRACTION_FAILED',
-             error_message = $2,
+             error_code = $2,
+             error_message = $3,
              updated_at = now()
          WHERE id = $1 AND status IN ('uploaded', 'processing')`,
-        [billId, message.slice(0, 500)]
+        [billId, errorCode, safeMessage]
       );
       if ((upd.rowCount ?? 0) > 0) {
         await client.query(
           `INSERT INTO extraction_runs (
              shop_id, bill_id, model, prompt_version, parser_version,
              latency_ms, status, error
-           ) VALUES ($1, $2, 'mock-phase3', 'mock-v1', 'mock-v1', $3, 'failed', $4)`,
-          [shopId, billId, Date.now() - startedAt, message.slice(0, 500)]
+           ) VALUES ($1, $2, $3, $4, $5, $6, 'failed', $7)`,
+          [
+            shopId,
+            billId,
+            activeModel,
+            activeModel === "mock-phase3" ? "mock-v1" : PROMPT_VERSION,
+            activeModel === "mock-phase3" ? "mock-v1" : PARSER_VERSION,
+            Date.now() - startedAt,
+            safeMessage,
+          ]
         );
       }
     }).catch(() => undefined);
 
+    if (
+      liveModeEntered ||
+      err instanceof GeminiRateLimitError ||
+      err instanceof GeminiCapExceededError ||
+      err instanceof GeminiExtractionError
+    ) {
+      throw new UnrecoverableError(safeMessage);
+    }
     throw err;
   }
 }

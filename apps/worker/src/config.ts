@@ -11,13 +11,22 @@ const WorkerEnvSchema = z.object({
   S3_BUCKET: z.string().min(1).default("pramaan-bills"),
   S3_ACCESS_KEY: z.string().min(1).default("rustfsadmin"),
   S3_SECRET_KEY: z.string().min(1).default("rustfsadmin"),
+  GEMINI_DEMO_SYNTHETIC_ONLY: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z
+    .enum(["gemini-3.5-flash-lite", "gemini-3.8-flash"])
+    .default("gemini-3.5-flash-lite"),
+  GEMINI_DAILY_CALL_CAP: z.coerce.number().int().positive().default(20),
 });
 
 export type WorkerConfig = z.infer<typeof WorkerEnvSchema>;
 
 /**
  * Validates worker environment variables at startup.
- * Refuses to start in Phase 3 mock mode when NODE_ENV=production.
+ * Refuses to start in Phase 3/7 mock or demo mode when NODE_ENV=production.
  */
 export function loadWorkerConfig(
   env: NodeJS.ProcessEnv = process.env
@@ -25,7 +34,7 @@ export function loadWorkerConfig(
   const parsed = WorkerEnvSchema.parse(env);
   if (parsed.NODE_ENV === "production") {
     throw new Error(
-      "Worker cannot start in Phase 3 mock mode when NODE_ENV=production"
+      "Worker cannot start in mock mode (or synthetic demo mode) when NODE_ENV=production"
     );
   }
   return parsed;
