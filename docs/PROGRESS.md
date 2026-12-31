@@ -1,8 +1,8 @@
 # Pramaan — Progress Tracker
 
 ## Current Phase
-**Phase 7 — Step 7(b) + blur fix, full bill view, item/ZIP exports, startup migration guard & isolated test queues complete**
-*(Phase 0–4 closed; Phase 5–6 built & verified; Phase 7(a) & 7(b) + startup migration guard pushed (`cd64cb4`); live synthetic smoke test + Excel/UI check passed on `syn-kirana-017.png`; Phase 2 real bills and `gemini-3.8-flash` pending)*
+**Phase 10 — Step 10(a) Complete (UI number display + dirty-check/test verification)**
+*(Approved Phase 10 order: `10(a)` number display [done] → `10(b)` security + Playwright cross-shop E2E + GitHub Actions CI → `10(c)` offline `dev`/`test` split before live Gemini approval → `10(e)` README & 3-min demo script; Deployment Option A chosen — production SPA serving, managed Postgres `BYPASSRLS` adaptation, and production worker deferred as known limits; Phases 8 & 9 deferred to "do later")*
 
 ## Done
 - **Phase 0:** Rules (`AGENTS.md`, `CLAUDE.md`), `docs/spec.md`, `docs/PROGRESS.md`, `docs/CHECKLIST.md`, `docs/journal/`.
@@ -46,9 +46,16 @@
   - **Rate Limits & No Auto-Retry on 429:** No automatic retry after HTTP `429`. Cap calls per day, reuse saved results, and never log `GEMINI_API_KEY`.
   - **Dataset Rules:** Keep the original 10 bills (`001`–`010`) unchanged. Tune only on `dev` bills, never on `test`. Call cursive/handwritten fonts `"handwriting-style"` (never reported as handwriting accuracy). Include deliberate bill errors so checks and reports catch them.
   - **External Dataset Licence Note:** `Divya52/indian-gst-invoices` (Hugging Face) is licensed under **CC-BY-4.0** (attribution required if imported later).
-- **Phases 7–10:** Synthetic demo, pharmacy, hardware, deploy.
+- **Phases 8–9 (Pharmacy, Hardware):** **Deferred ("do later")** per user decision so v1 Kirana finishes cleanly for summer 2027 internship demos.
+- **Phase 10 Plan (Approved with Option A):**
+  1. **Step 10(a) — Number Display & Polish (Done):** Added `formatQuantityDisplay`, `formatQuantityWithUnit`, `formatDecimalMin2`, and decimal-value comparison in `hasUnsavedBillChanges` (`apps/web/src/lib/review-helpers.ts`), updated `BillReviewPage.tsx` and `ProductsPage.tsx` (`"4 bag"`, `"4000 g"`, `"25.00"`, `"1000 g"`), verified with 26/26 test files (123/123 tests), typecheck, and Vite production build.
+  2. **Step 10(b) — Security Review & Hardening + CI/Playwright E2E (Pending):** Security headers (`helmet`, disable `x-powered-by`), route rate limits on `/v1/auth/refresh` and `/v1/exports/*`, safe download headers on presigned S3 URLs, `npm audit`, GitHub Actions CI (no secrets or Gemini calls), and one Playwright login-and-cross-shop E2E test.
+  3. **Step 10(c) — Offline `dev` (`26`) vs `test` (`14`) Split Reporting (Pending):** Add `--split` and separate `bySplit` reporting to `eval/src/run-eval.ts` + tests offline first; ask user before any live Gemini calls.
+  4. **Step 10(d) — Deployment (Option A Chosen, Deferred):** Local demo video + clean `README.md` first; live production serving, managed Postgres `BYPASSRLS` adaptation, and production worker are deferred and documented as known limits.
+  5. **Step 10(e) — Final `README.md`, Screenshots & 3-Minute Demo Script (Pending):** Honest framing (problem is assumed, tested on synthetic bills only, no shop pilot).
 
 ## Decisions
+- **Phases 8 & 9 Deferred:** Pharmacy and hardware checks/units stay "do later"; focus moves directly to Phase 10 polish, security, 40-bill eval, demo, deployment plan, and `README.md`.
 - **Product Name:** Always `Pramaan`.
 - **Source of Truth:** `docs/spec.md` (PDF `docs/Pramaan PRD, SRS, tech spec and build plan.pdf` kept for reference only).
 - **Single Shop per User (v1):** `UNIQUE (user_id)` in `memberships`; server derives `shop_id` from the logged-in user's membership, never from the client.
@@ -62,3 +69,5 @@
 
 ## Known Problems / Notes
 - **Managed Hosting Note:** `pramaan_auth_definer` uses `NOLOGIN BYPASSRLS`, which works in self-hosted/Docker PostgreSQL. Managed hosts (Supabase, Neon, RDS, Render) often restrict `BYPASSRLS` or `CREATEROLE`; we will adapt role ownership to the managed host's non-superuser owner role during Phase 10 deployment if needed.
+- **Worker Production Guard (`apps/worker/src/config.ts`):** Worker currently throws whenever `NODE_ENV=production`, blocking both mock and synthetic demo modes in production (deferred under Option A).
+- **API Production Security & Topology (`apps/api/src/app.ts`):** HTTP security headers (`helmet`, `x-powered-by`), `/auth/refresh` & `/exports/*` rate limits, and presigned S3 content headers are scheduled for Step 10(b); single-origin static SPA serving for live deployment is deferred under Option A.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "../lib/auth";
+import { formatQuantityDisplay } from "../lib/review-helpers";
 
 interface CategoryRow {
   id: string;
@@ -361,9 +362,11 @@ export function ProductsPage() {
                         {p.category_name}
                         {p.brand_name ? ` · ${p.brand_name}` : ""}
                         {p.pack_size && p.base_unit
-                          ? ` · ${p.pack_size} ${p.base_unit}`
+                          ? ` · ${formatQuantityDisplay(p.pack_size)} ${p.base_unit}`
                           : ""}
-                        {p.box_to_piece ? ` · 1 box = ${p.box_to_piece} pcs` : ""}
+                        {p.box_to_piece
+                          ? ` · 1 box = ${formatQuantityDisplay(p.box_to_piece)} pcs`
+                          : ""}
                       </p>
                     </div>
                     <button
@@ -374,7 +377,7 @@ export function ProductsPage() {
                         } else {
                           setEditProdId(p.id);
                           setEditProdCatId(p.category_id ?? "");
-                          setEditProdBox(p.box_to_piece ?? "");
+                          setEditProdBox(formatQuantityDisplay(p.box_to_piece));
                         }
                       }}
                       className="min-h-[36px] rounded-lg border border-gray-300 px-3 text-xs font-semibold text-gray-800"
@@ -519,7 +522,7 @@ export function ProductsPage() {
                   <p className="text-xs text-gray-600">
                     Supplier: {a.supplier_name ?? "Any"}
                     {a.pack_size && a.base_unit
-                      ? ` · ${a.pack_size} ${a.base_unit}`
+                      ? ` · ${formatQuantityDisplay(a.pack_size)} ${a.base_unit}`
                       : a.base_unit
                         ? ` · loose (${a.base_unit})`
                         : ""}

@@ -12,3 +12,4 @@ This journal documents how **Pramaan** is built, phase by phase, in simple Engli
 - [Phase 5 — Product Matching, Categories & Aliases (Step 5a)](./phase-5.md)
 - [Phase 6 — History, Spend Reports & CSV Export (Step 6a)](./phase-6.md)
 - [Phase 7 — Synthetic Demo (Step 7a)](./phase-7.md)
+- [Phase 10 — UI Number Display, Security Audit Plan & Option A Demo Prep (Step 10a)](./phase-10.md)

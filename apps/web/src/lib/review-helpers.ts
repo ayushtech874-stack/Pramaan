@@ -45,6 +45,82 @@ export interface ReviewHeaderSnapshot {
 }
 
 /**
+ * Normalizes a numeric decimal string by value (stripping insignificant leading/trailing zeros)
+ * so `"4.0000"` and `"4"` compare equal. Returns null for non-numeric strings.
+ */
+function normalizeDecimalForCompare(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
+  if (!match) return null;
+  const sign = match[1];
+  const intPart = match[2].replace(/^0+(?=\d)/, "");
+  const fracPart = (match[3] ?? "").replace(/0+$/, "");
+  if (intPart === "0" && fracPart === "") return "0";
+  return fracPart.length > 0 ? `${sign}${intPart}.${fracPart}` : `${sign}${intPart}`;
+}
+
+function sameOptionalText(a: string | null | undefined, b: string | null | undefined): boolean {
+  return (a ?? "").trim() === (b ?? "").trim();
+}
+
+function sameOptionalDecimal(a: string | null | undefined, b: string | null | undefined): boolean {
+  const ta = (a ?? "").trim();
+  const tb = (b ?? "").trim();
+  if (ta === tb) return true;
+  if (!ta || !tb) return false;
+  const na = normalizeDecimalForCompare(ta);
+  const nb = normalizeDecimalForCompare(tb);
+  return na !== null && nb !== null && na === nb;
+}
+
+/**
+ * Formats a stored quantity string without insignificant trailing fractional zeros
+ * (e.g. `"4.0000"` -> `"4"`, `"4000.0000"` -> `"4000"`, `"4.5000"` -> `"4.5"`).
+ */
+export function formatQuantityDisplay(
+  val: string | number | null | undefined
+): string {
+  if (val === null || val === undefined) return "";
+  const str = String(val).trim();
+  if (!str) return "";
+  const norm = normalizeDecimalForCompare(str);
+  return norm ?? str;
+}
+
+/**
+ * Formats a decimal amount/rate with at least 2 decimal places while trimming extra
+ * insignificant zeros beyond 2 decimals (e.g. `"25.0000"` -> `"25.00"`, `"25.1250"` -> `"25.125"`).
+ */
+export function formatDecimalMin2(
+  val: string | number | null | undefined
+): string {
+  if (val === null || val === undefined) return "";
+  const str = String(val).trim();
+  if (!str) return "";
+  const norm = normalizeDecimalForCompare(str);
+  if (norm === null) return str;
+  const dotIdx = norm.indexOf(".");
+  if (dotIdx === -1) return `${norm}.00`;
+  const fracLen = norm.length - dotIdx - 1;
+  return fracLen === 1 ? `${norm}0` : norm;
+}
+
+/**
+ * Formats line quantity together with its unit (e.g. `"4.0000"` + `"bag"` -> `"4 bag"`).
+ */
+export function formatQuantityWithUnit(
+  qty: string | number | null | undefined,
+  unit: string | null | undefined
+): string {
+  const q = formatQuantityDisplay(qty);
+  if (!q) return "";
+  const u = (unit ?? "").trim();
+  return u ? `${q} ${u}` : q;
+}
+
+/**
  * Displays a stored value or "-" when null, undefined, or blank.
  */
 export function displayOrDash(val: string | number | null | undefined): string {
@@ -83,19 +159,21 @@ export function findLineDetailById<T extends { id: string }>(
 }
 
 /**
- * Formats base quantity with its canonical base unit (`g`, `ml`, `pcs`, `m`).
+ * Formats base quantity with its canonical base unit (`g`, `ml`, `pcs`, `m`),
+ * stripping insignificant trailing zeros (e.g. `"4000.0000"` + `"g"` -> `"4000 g"`).
  */
 export function formatBaseQuantityWithUnit(
   baseQuantity: string | null | undefined,
   baseUnit: string | null | undefined
 ): string {
-  if (!baseQuantity) return "";
-  return baseUnit ? `${baseQuantity} ${baseUnit}` : baseQuantity;
+  const qty = formatQuantityDisplay(baseQuantity);
+  if (!qty) return "";
+  return baseUnit ? `${qty} ${baseUnit}` : qty;
 }
 
 /**
  * Returns true if the review form has unsaved edits compared to the last loaded/saved bill.
- * Used to disable matching/confirming until changes are saved so edits are never discarded.
+ * Compares numeric fields by value so formatting `"4.0000"` as `"4"` does not look dirty.
  */
 export function hasUnsavedBillChanges(
   savedBill: {
@@ -115,18 +193,17 @@ export function hasUnsavedBillChanges(
   formHeader: ReviewHeaderSnapshot,
   formItems: ReviewLineFormItem[]
 ): boolean {
-  const norm = (v: string | null | undefined) => (v ?? "").trim();
-  if (norm(savedBill.supplier_name) !== norm(formHeader.supplierName)) return true;
-  if (norm(savedBill.supplier_gstin) !== norm(formHeader.supplierGstin)) return true;
-  if (norm(savedBill.number) !== norm(formHeader.billNumber)) return true;
-  if (norm(savedBill.bill_date) !== norm(formHeader.billDate)) return true;
-  if (norm(savedBill.taxable) !== norm(formHeader.taxable)) return true;
-  if (norm(savedBill.cgst) !== norm(formHeader.cgst)) return true;
-  if (norm(savedBill.sgst) !== norm(formHeader.sgst)) return true;
-  if (norm(savedBill.igst) !== norm(formHeader.igst)) return true;
-  if (norm(savedBill.other) !== norm(formHeader.other)) return true;
-  if (norm(savedBill.round_off) !== norm(formHeader.roundOff)) return true;
-  if (norm(savedBill.total) !== norm(formHeader.total)) return true;
+  if (!sameOptionalText(savedBill.supplier_name, formHeader.supplierName)) return true;
+  if (!sameOptionalText(savedBill.supplier_gstin, formHeader.supplierGstin)) return true;
+  if (!sameOptionalText(savedBill.number, formHeader.billNumber)) return true;
+  if (!sameOptionalText(savedBill.bill_date, formHeader.billDate)) return true;
+  if (!sameOptionalDecimal(savedBill.taxable, formHeader.taxable)) return true;
+  if (!sameOptionalDecimal(savedBill.cgst, formHeader.cgst)) return true;
+  if (!sameOptionalDecimal(savedBill.sgst, formHeader.sgst)) return true;
+  if (!sameOptionalDecimal(savedBill.igst, formHeader.igst)) return true;
+  if (!sameOptionalDecimal(savedBill.other, formHeader.other)) return true;
+  if (!sameOptionalDecimal(savedBill.round_off, formHeader.roundOff)) return true;
+  if (!sameOptionalDecimal(savedBill.total, formHeader.total)) return true;
 
   if (savedLines.length !== formItems.length) return true;
   for (let i = 0; i < savedLines.length; i++) {
@@ -134,17 +211,17 @@ export function hasUnsavedBillChanges(
     const f = formItems[i];
     if (s.id !== f.id) return true;
     if (s.row_index !== f.rowIndex) return true;
-    if (norm(s.raw_name) !== norm(f.rawName)) return true;
-    if (norm(s.quantity) !== norm(f.quantity)) return true;
-    if (norm(s.free_quantity) !== norm(f.freeQuantity)) return true;
-    if (norm(s.unit) !== norm(f.unit)) return true;
-    if (norm(s.rate) !== norm(f.rate)) return true;
-    if (norm(s.discount) !== norm(f.discount)) return true;
-    if (norm(s.tax_rate) !== norm(f.taxRate)) return true;
-    if (norm(s.tax_amount) !== norm(f.taxAmount)) return true;
-    if (norm(s.amount) !== norm(f.amount)) return true;
-    if (norm(s.batch) !== norm(f.batch)) return true;
-    if (norm(s.expiry) !== norm(f.expiry)) return true;
+    if (!sameOptionalText(s.raw_name, f.rawName)) return true;
+    if (!sameOptionalDecimal(s.quantity, f.quantity)) return true;
+    if (!sameOptionalDecimal(s.free_quantity, f.freeQuantity)) return true;
+    if (!sameOptionalText(s.unit, f.unit)) return true;
+    if (!sameOptionalDecimal(s.rate, f.rate)) return true;
+    if (!sameOptionalDecimal(s.discount, f.discount)) return true;
+    if (!sameOptionalDecimal(s.tax_rate, f.taxRate)) return true;
+    if (!sameOptionalDecimal(s.tax_amount, f.taxAmount)) return true;
+    if (!sameOptionalDecimal(s.amount, f.amount)) return true;
+    if (!sameOptionalText(s.batch, f.batch)) return true;
+    if (!sameOptionalText(s.expiry, f.expiry)) return true;
   }
   return false;
 }

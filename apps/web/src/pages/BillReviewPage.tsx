@@ -6,6 +6,9 @@ import {
   displayOrDash,
   findLineDetailById,
   formatBaseQuantityWithUnit,
+  formatDecimalMin2,
+  formatQuantityDisplay,
+  formatQuantityWithUnit,
   getBillOriginBanner,
   hasUnsavedBillChanges,
 } from "../lib/review-helpers";
@@ -209,26 +212,26 @@ export function BillReviewPage() {
     setSupplierGstin(d.bill.supplier_gstin ?? "");
     setBillNumber(d.bill.number ?? "");
     setBillDate(d.bill.bill_date ?? "");
-    setTaxable(d.bill.taxable ?? "");
-    setCgst(d.bill.cgst ?? "");
-    setSgst(d.bill.sgst ?? "");
-    setIgst(d.bill.igst ?? "");
-    setOther(d.bill.other ?? "");
-    setRoundOff(d.bill.round_off ?? "");
-    setTotal(d.bill.total ?? "");
+    setTaxable(formatDecimalMin2(d.bill.taxable));
+    setCgst(formatDecimalMin2(d.bill.cgst));
+    setSgst(formatDecimalMin2(d.bill.sgst));
+    setIgst(formatDecimalMin2(d.bill.igst));
+    setOther(formatDecimalMin2(d.bill.other));
+    setRoundOff(formatDecimalMin2(d.bill.round_off));
+    setTotal(formatDecimalMin2(d.bill.total));
     setItems(
       d.lineItems.map((li) => ({
         id: li.id,
         rowIndex: li.row_index,
         rawName: li.raw_name,
-        quantity: li.quantity ?? "",
-        freeQuantity: li.free_quantity ?? "",
+        quantity: formatQuantityDisplay(li.quantity),
+        freeQuantity: formatQuantityDisplay(li.free_quantity),
         unit: li.unit ?? "",
-        rate: li.rate ?? "",
-        discount: li.discount ?? "",
-        taxRate: li.tax_rate ?? "",
-        taxAmount: li.tax_amount ?? "",
-        amount: li.amount ?? "",
+        rate: formatDecimalMin2(li.rate),
+        discount: formatDecimalMin2(li.discount),
+        taxRate: formatDecimalMin2(li.tax_rate),
+        taxAmount: formatDecimalMin2(li.tax_amount),
+        amount: formatDecimalMin2(li.amount),
         batch: li.batch ?? "",
         expiry: li.expiry ?? "",
       }))
@@ -954,6 +957,10 @@ export function BillReviewPage() {
                 detailLine?.base_quantity,
                 detailLine?.base_unit
               );
+              const qtyUnitSummary = formatQuantityWithUnit(
+                editable ? it.quantity : detailLine?.quantity,
+                editable ? it.unit : detailLine?.unit
+              );
 
               return (
               <div
@@ -961,24 +968,31 @@ export function BillReviewPage() {
                 className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  {matchStatus === "unsaved" ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-gray-300 bg-white px-2.5 py-0.5 text-xs font-medium text-gray-700">
-                      Save first to match
-                    </span>
-                  ) : matchStatus === "matched" ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-green-300 bg-green-50 px-2.5 py-0.5 text-xs font-semibold text-green-900">
-                      ✅ Matched: {detailLine?.product_name} ({detailLine?.category_name ?? "Uncategorised"})
-                      {baseQtyDisplay ? ` · ${baseQtyDisplay}` : ""}
-                    </span>
-                  ) : matchStatus === "needs_confirmation" ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-950">
-                      ⚠️ Needs confirmation ({detailLine?.category_name ?? "Uncategorised"})
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-gray-300 bg-white px-2.5 py-0.5 text-xs font-medium text-gray-700">
-                      ❔ Unmatched · {detailLine?.category_name ?? "Uncategorised"}
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {matchStatus === "unsaved" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-gray-300 bg-white px-2.5 py-0.5 text-xs font-medium text-gray-700">
+                        Save first to match
+                      </span>
+                    ) : matchStatus === "matched" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-green-300 bg-green-50 px-2.5 py-0.5 text-xs font-semibold text-green-900">
+                        ✅ Matched: {detailLine?.product_name} ({detailLine?.category_name ?? "Uncategorised"})
+                        {baseQtyDisplay ? ` · ${baseQtyDisplay}` : ""}
+                      </span>
+                    ) : matchStatus === "needs_confirmation" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-950">
+                        ⚠️ Needs confirmation ({detailLine?.category_name ?? "Uncategorised"})
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-gray-300 bg-white px-2.5 py-0.5 text-xs font-medium text-gray-700">
+                        ❔ Unmatched · {detailLine?.category_name ?? "Uncategorised"}
+                      </span>
+                    )}
+                    {qtyUnitSummary && (
+                      <span className="inline-flex items-center rounded-full border border-gray-200 bg-white px-2 py-0.5 text-xs font-medium text-gray-700">
+                        {qtyUnitSummary}
+                      </span>
+                    )}
+                  </div>
 
                   {detailLine && (data.bill.status === "needs_review" || data.bill.status === "approved") && (
                     <button
@@ -1167,14 +1181,17 @@ export function BillReviewPage() {
                     </p>
                     <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs sm:grid-cols-3">
                       {[
-                        ["Qty", detailLine?.quantity],
-                        ["Free qty", detailLine?.free_quantity],
+                        [
+                          "Qty",
+                          formatQuantityWithUnit(detailLine?.quantity, detailLine?.unit) || null,
+                        ],
+                        ["Free qty", formatQuantityDisplay(detailLine?.free_quantity) || null],
                         ["Unit", detailLine?.unit],
-                        ["Rate (₹)", detailLine?.rate],
-                        ["Discount", detailLine?.discount],
-                        ["Tax rate (%)", detailLine?.tax_rate],
-                        ["Tax amount (₹)", detailLine?.tax_amount],
-                        ["Amount (₹)", detailLine?.amount],
+                        ["Rate (₹)", formatDecimalMin2(detailLine?.rate) || null],
+                        ["Discount", formatDecimalMin2(detailLine?.discount) || null],
+                        ["Tax rate (%)", formatDecimalMin2(detailLine?.tax_rate) || null],
+                        ["Tax amount (₹)", formatDecimalMin2(detailLine?.tax_amount) || null],
+                        ["Amount (₹)", formatDecimalMin2(detailLine?.amount) || null],
                         ["Batch", detailLine?.batch],
                         ["Expiry", detailLine?.expiry],
                         ["Product", detailLine?.product_name],

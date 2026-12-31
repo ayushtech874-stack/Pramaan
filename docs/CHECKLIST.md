@@ -70,28 +70,31 @@
 - [x] **Step 7(a)**: Keep `001`–`010` unchanged; generate 30 new harder synthetic bills (`011`–`040` across 5+ suppliers, 3 months, Hindi, blur, rotation, `"handwriting-style"`, deliberate errors) + committed SHA-256 `synthetic-allowlist.json` + overlap & hash-match tests (no API calls) (**102/102 total Vitest tests passing**)
 - [x] **Step 7(b)**: Connect Gemini free tier to worker **strictly** for SHA-256 allowlisted synthetic files (impossible in `NODE_ENV=production`; every file of bill allowlisted; pages from verified bytes; failed call/parse -> `failed` with no mock fallback; no auto-retry on `429`; daily cap + result reuse; never log key) + tests (**109/109**)
 - [x] **Step 7(b) follow-up**: Fix RGBA/margin blur check (`computeImageBlurScore`, `BLUR_LAPLACIAN_VARIANCE_THRESHOLD = 1500` on `dev`, untested on real photos; not a clean held-out test since top 8 tiles was tuned after seeing scores), full bill display (read-only approved + phone cards + `"-"` + `item_count`), owner-only per-bill CSV / all-items CSV / ZIP exports, migration `009` + API/worker pending-migration startup guard, and isolated test BullMQ queue names + tests
+- [x] **[Your Task]** Test product matching on Bill `#SYN-17` (`TATA SALT 1 KG` → `Tata Salt 1kg`, `Staples & Grains`, `4000 g`) — *Evidence: browser verified + `final_step_72.png`*
+- [ ] **[Your Task]** Test auto-matching on a second uploaded Mahalaxmi bill containing `TATA SALT 1 KG` before recording demo
 - [ ] **[Pending — Real-Bill Pilot]** Run pilot with at least one kirana shop (with consent) when a local/private model or paid tier is chosen
 - [ ] **[Your Task]** Answer Phase 7 journal questions
 
 ---
 
-## Phase 8: Pharmacy
+## Phase 8: Pharmacy *(Deferred — "do later")*
 - [ ] Pharmacy-specific fields (`batch`, `expiry`, `MRP`, `pack`, `free_quantity`)
 - [ ] Pharmacy consistency checks (expiry earlier than bill date flagged) and tests
 - [ ] **[Your Task]** Answer Phase 8 journal questions
 
 ---
 
-## Phase 9: Hardware
+## Phase 9: Hardware *(Deferred — "do later")*
 - [ ] Hardware-specific fields (`size`/specification, units like `metre`, `kg`, `piece`)
 - [ ] Unit handling tests
 - [ ] **[Your Task]** Answer Phase 9 journal questions
 
 ---
 
-## Phase 10: Security Review, Deployment, Demo & README
-- [ ] Full security & RLS audit (HTTPS, headers, rate limits, no bill contents in logs, cross-shop E2E tests)
-- [ ] Playwright E2E suite & GitHub Actions CI green
-- [ ] Production deployment + public demo with **sample data only**
-- [ ] Final `README.md`
+## Phase 10: Security Review, Deployment, Demo & README *(Option A Approved — Step 10a Done)*
+- [x] **10(a)** Fix trailing `.0000` UI number display (`"4 bag"`, `"4000 g"`, `"25.00"`, pack sizes) & keep dirty-check/corrections numeric comparison consistent — *Evidence: `apps/web/tests/review-helpers.test.ts` (7/7), `apps/api/tests/bills-review.test.ts` (5/5), `npm run typecheck`, `npx vitest run` (26/26 files, 123/123 tests), Vite web build*
+- [ ] **10(b)** Full security & RLS audit fixes (security headers, rate limits on `/auth/refresh` & `/exports/*`, safe download headers, `npm audit`, GitHub Actions CI with no secrets/Gemini, Playwright login + cross-shop E2E test)
+- [ ] **10(c)** Add offline `dev` (`26`) vs `test` (`14`) split reporting to `eval/src/run-eval.ts` + tests; **(ask before any call)** run remaining 30 `gemini-3.5-flash-lite` synthetic calls (`gemini-3.8-flash` optional)
+- [ ] **10(d)** *[Deferred — Option A]* Production SPA serving, managed Postgres `BYPASSRLS` adaptation, and production worker deployment (documented as known limits)
+- [ ] **10(e)** Final `README.md` (architecture diagram, setup, screenshots, measured results, honest limits: assumed problem & synthetic bills only) + 3-minute demo script + recorded demo (after testing auto-match on a second Mahalaxmi bill)
 - [ ] **[Your Task]** Answer Phase 10 journal questions
