@@ -132,3 +132,14 @@ Running `npm audit` (without `--force`) reported:
 2. Why is `ResponseContentType` fallback to `application/octet-stream` important when generating signed S3 read URLs, even though upload already validates magic bytes?
 3. Look at the two `critical` vulnerabilities in `npm audit` (`tinypool`): why did they disappear when we ran `npm audit --omit=dev`?
 
+---
+
+# Step 10(b) Follow-Up — GitHub Actions CI Green & `sharp@^0.35.6` Patch Upgrade
+
+- **GitHub Actions CI Run `#1` (`53046108147`, commit `cbe4baf`):** Passed all steps (`Initialize containers`, `Typecheck`, `Vitest`, `Vite build`, `Playwright Chromium E2E`).
+- **`sharp` Upgrade (`^0.33.5` → `^0.35.6`, `libvips 8.18.8`, `heif 1.23.7`, `rsvg 2.63.4`):**
+  - Release notes (`0.34`–`0.35`): Requires Node `>= 20.9.0` (we run Node `24.18.1` locally and `22` in CI), removes postinstall source-build script, drops deprecated `failOnError` constructor option / `paletteBitDepth` / `sharpen` options, adds `limitInputChannels: 5`, and patches upstream `libvips`/`libheif`/`librsvg` CVEs (`GHSA-f88m-g3jw-g9cj`, `GHSA-rgj7-g3m4-5g8c`, `GHSA-wq5f-xc86-pv6w`).
+  - None of Pramaan's `sharp` call sites (`file-validation.ts`, `media.ts`, `generate-synthetic.ts`) use any removed option. All `27` Vitest files (`126` tests), `typecheck`, Vite build, and Playwright E2E pass after upgrading `sharp` only.
+  - `npm audit` dropped from `8` total (`5` prod) to **`7` total (`4` moderate, `1` high, `2` critical)** and **`4` prod (`3` moderate, `1` high)**.
+
+
