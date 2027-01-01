@@ -172,5 +172,76 @@ Before spending any more Gemini free-tier quota on bills `011`–`040`, we updat
 2. Why does the Phase 10 report separate `bySplit.dev` (`26`) from `bySplit.test` (`14`) and note `syn-kirana-007` & `syn-kirana-010`?
 3. If the eval runner and worker did not share `parseExtractionOutput` from `@pramaan/shared`, how could an offline benchmark mislead you about app behavior?
 
+---
+
+# Step 10(c) [Live] — 40-Bill `gemini-3.5-flash-lite` Results & Second-Bill Auto-Match
+
+## 1. Measured 40-Bill Synthetic Results (`PROMPT_VERSION="v1"`, `PARSER_VERSION="v2"`)
+- **Execution:** `40/40` bills completed (`10` cached `001`–`010`, `30` newly run `011`–`040`), `0` failed, `0` not run. Note: `syn-kirana-007` and `syn-kirana-010` (`test`) had earlier v1 `%` failures inspected before parser `v2`.
+- **`dev` (`26` bills):** `100%` schema valid, `100%` key header accuracy, **`98.59%`** non-null field accuracy, **`87.91%`** full-row accuracy, `0` invented-null errors, `lineF1 = 1.00`.
+- **`test` (`14` bills):** `100%` schema valid, `100%` key header accuracy, **`98.25%`** non-null field accuracy, **`83.33%`** full-row accuracy, `1` invented-null error (`syn-kirana-040`), `lineF1 = 1.00`.
+- **Condition Slices:**
+  - `hindi` (`14`): `100%` key headers, `95.43%` non-null fields, `60.42%` full-row accuracy (`1` invented-null).
+  - `blurred` (`11`): `100%` key headers, `99.01%` non-null fields, `88.24%` full-row accuracy (`1` invented-null).
+  - `rotated` (`10`): `100%` across every metric (`0` wrong fields).
+- **Exact Wrong Fields Inspected (19 total across 5 bills; prompt/labels/scorer NOT changed):**
+  - `18` `items[*].raw_name` errors on `4` Hindi thermal-layout bills (`013`, `016`, `019`, `022`): Gemini read all prices/taxes accurately, but appended line 2 of the thermal stack (`\n2 bag x 260.00 (5.00% tax)`) inside `raw_name` (plus Unicode nukta normalization difference on `ताज़ा` in `016`/`022`).
+  - `1` invented-null error on `syn-kirana-040` (`test`, `blurred`): `items[0].tax_amount` returned `"0.00"` where unprinted (`null`).
+
+## 2. Live Second-Bill Auto-Match Verified
+- Uploaded `syn-kirana-011.png` (`Bill #SYN-11`, `Mahalaxmi Provision Mart`) via local synthetic-demo worker, then clicked **Match products**.
+- Even with casing and spacing differences (`TATA SALT 1 KG` on `#SYN-17` vs `Tata Salt 1kg` on `#SYN-11`), `extractPackFromName` normalized both to `normalized_alias = "tata salt"`, `pack_size = 1000`, `base_unit = "g"`.
+- `#SYN-11` item #2 automatically resolved via `matchedBy: "alias"` without prompting: **`✅ Matched: Tata Salt 1kg (Staples & Grains) · 5000 g`** (`5 pkt`), while `AMUL TAAZA 500ML` and `Fortune Oil 1L` stayed unmatched. Worker restored to `MOCK mode` afterward.
 
 
+
+
+
+
+---
+
+# Step 10(e) — Parser `v3` Polish, Backward-Compatible Worker Reuse, `README.md` & Demo Script
+
+## 1. What Was Built and Why
+- **Parser `v3` in [extraction.ts](file:///d:/Pramaan/packages/shared/src/extraction.ts):** Bumped `PARSER_VERSION` from `"v2"` to `"v3"` and updated `parseExtractionOutput` so `items[].raw_name` keeps only the first non-empty trimmed line normalized to Unicode `NFC`. In the `v2` 40-bill run, `18` of `19` errors came from 2-line Hindi thermal item cells (plus Devanagari `NFD` vs. `NFC` nukta encoding) copying `qty x rate` onto line 2 of `raw_name`, which breaks product alias matching.
+- **Zero-Call Worker Reuse in [processor.ts](file:///d:/Pramaan/apps/worker/src/processor.ts):** Relaxed the `extraction_runs` reuse query to match `(model, prompt_version, isMock='false', fileHashes)` prioritizing `(parser_version = $3) DESC, created_at DESC`, and re-parsed the cached `rawText ?? JSON.stringify(extracted)` through `parseExtractionOutput`. That way, upgrading to `PARSER_VERSION = "v3"` re-uses prior `v2` Gemini results cleanly without calling the API again, while storing `rawText` on live runs going forward.
+- **Offline Re-Score (`0` API calls) in [rescore.ts](file:///d:/Pramaan/eval/src/rescore.ts):** Extended the offline re-score script to score all `40` saved synthetic bills across `dev` (`26`), `test` (`14`), `hindi` (`14`), `blurred` (`11`), and `rotated` (`10`) without altering `EXTRACTION_PROMPT`, labels, `score.ts`, or the `v2` `summary.json` baseline.
+- **Documentation & Demo Materials:** Copied synthetic screenshots (`Bill #SYN-17` review and `Bill #SYN-11` auto-match) to `docs/screenshots/` and wrote root [README.md](file:///d:/Pramaan/README.md) and [docs/demo-script.md](file:///d:/Pramaan/docs/demo-script.md) framed honestly (assumed workflow problem, synthetic bills only, no shop pilot, untested blur/matching thresholds on real data, `syn-kirana-033` flagged as `GSTIN_FORMAT:warning` rather than an arithmetic error).
+
+## 2. The Intuition
+Instead of spending more free-tier vision calls or twisting prompts after inspecting results, normalising the text boundary (`raw_name` first non-empty line + `NFC`) in one shared parser fixes both offline evaluation and the worker app in lockstep. Keeping worker cache reuse decoupled from `parser_version` (and re-parsing cached outputs) prevents silent quota waste whenever deterministic parsing improves.
+
+## 3. How Data and Code Flow
+```mermaid
+flowchart LR
+  Cached["Saved extraction_runs Row (v2 rawText or extracted)"] --> Query["Worker Reuse Query (model + prompt_version + fileHashes)"]
+  Query -->|"Re-parse Locally (0 API calls)"| Parser["parseExtractionOutput() [PARSER_VERSION = v3]"]
+  Parser -->|"First non-empty line + NFC"| Clean["Clean Line Items + extraction_runs (v3)"]
+```
+
+## 4. Key Code Explained
+- **Parser change ([extraction.ts](file:///d:/Pramaan/packages/shared/src/extraction.ts#L136-L163)):** Splits `raw_name` on `/\r?\n/`, trims each line, selects the first non-empty line, and applies `.normalize("NFC")`. Whitespace-only names collapse to `""` and still fail `z.string().min(1)`.
+- **Offline `v3` Result vs `v2` Baseline:**
+  - `v2` held-out `test` (`14` bills, with `007`/`010` previously seen in `v1`): `98.25%` non-null fields, `83.33%` full line-item accuracy.
+  - `v3` offline re-score (`0` API calls; test bills already seen under `v2`, so NOT blind): `dev` (`26`): `100.00%` across every metric (`0` wrong fields); `test` (`14`): `100.00%` non-null, `97.92%` full line-item accuracy (`1` invented-null error on `syn-kirana-040` `items[0].tax_amount = "0.00"` vs. `null`).
+
+## 5. Alternatives & Why This Approach
+- **Why not filter cache by `parser_version` in SQL?** Filtering out older `parser_version` rows would invalidate every previously cached bill and trigger real Gemini API calls on restart. Filtering by `(model, prompt_version, fileHashes)` and re-parsing locally gives safe deterministic upgrades at zero API cost.
+- **Why keep `v2` baseline separate?** Post-inspection rule changes on a test split improve apparent accuracy unfairly if the baseline disappears. Presenting `v2` (`98.25%` test) alongside `v3` (`97.92%` non-blind test full-row) keeps benchmarking trustworthy.
+
+## 6. Security & Scaling Points
+- `README.md` only embeds locally generated synthetic screenshots (`bill-review.png`, `bill-auto-match.png`), excludes `eval/private/` and `eval/results/`, and documents why `apps/worker` still blocks `NODE_ENV=production`.
+- Unit tests cover multiline `\r\n`, NFD Devanagari (`ताज़ा` -> `ताज़ा`), whitespace-only rejection, and `0`-call worker upgrade from `v2` rows to `v3`.
+
+## 7. Full-Stack Concepts Used
+- Unicode Canonical Composition (`NFC`), deterministic parser versioning decoupled from model prompt caching, offline benchmark baseline preservation, and technical portfolio documentation.
+
+## 8. Interview Questions & Answers
+1. **Why is `NFC` normalization important for Hindi search and matching?** Two identical visual Hindi strings can have different UTF-16 code-point sequences (`ज़` vs `ज + ़`). Normalizing to `NFC` makes string equality, database indexes, and alias hashes agree.
+2. **Why shouldn't you throw away your `v2` score after fixing `raw_name` parsing?** Because inspecting failures across the whole dataset—including `test` bills—makes `v3` non-blind on `test`. Showing both numbers demonstrates engineering discipline.
+3. **Why did re-parsing in the worker avoid extra Gemini calls?** The worker looks up cached `extraction_runs` by prompt/model/file hashes rather than discarding older parser versions, and runs the current `parseExtractionOutput()` locally on saved outputs.
+
+## 9. 3 Questions for You to Answer Yourself
+1. Look at `syn-kirana-040` (`tax_amount: "0.00"` where unprinted): should we "fix" that in the parser too, or leave it alone and why?
+2. Suppose we later edit `EXTRACTION_PROMPT` itself (bumping `PROMPT_VERSION` to `"v2"`). Why *should* that invalidate cached `extraction_runs` rows when a `PARSER_VERSION` bump does not?
+3. When presenting Pramaan in an interview, how do you frame both the `98.25%` (`v2`) synthetic score and the limits of synthetic benchmarks in two concise sentences?

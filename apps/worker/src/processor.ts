@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {
   PARSER_VERSION,
   PROMPT_VERSION,
+  parseExtractionOutput,
   type ExtractionResult,
 } from "@pramaan/shared";
 import { UnrecoverableError } from "bullmq";
@@ -421,33 +422,51 @@ export async function processExtractBillJob(deps: {
       const cachedRun = await withShopTransaction(pool, shopId, async (client) => {
         const res = await client.query<{
           id: string;
-          raw_output: { extracted?: ExtractionResult } | null;
+          raw_output: { extracted?: ExtractionResult; rawText?: string } | null;
         }>(
           `SELECT id, raw_output
            FROM extraction_runs
            WHERE status = 'ok'
              AND model = $1
              AND prompt_version = $2
-             AND parser_version = $3
              AND raw_output->>'isMock' = 'false'
              AND raw_output->'fileHashes' = $4::jsonb
-           ORDER BY created_at DESC
+           ORDER BY (parser_version = $3) DESC, created_at DESC
            LIMIT 1`,
           [geminiGate.model, PROMPT_VERSION, PARSER_VERSION, fileHashesJson]
         );
         return res.rows[0] ?? null;
       });
 
-      let extracted: ExtractionResult;
+      let extracted: ExtractionResult | null = null;
+      let rawTextToSave: string | null = null;
       let inputTokens = 0;
       let outputTokens = 0;
       let costUsd = 0;
       let reusedFromRunId: string | null = null;
 
-      if (cachedRun?.raw_output?.extracted) {
-        extracted = cachedRun.raw_output.extracted;
-        reusedFromRunId = cachedRun.id;
-      } else {
+      if (cachedRun?.raw_output) {
+        const candidateRawText =
+          typeof cachedRun.raw_output.rawText === "string"
+            ? cachedRun.raw_output.rawText
+            : cachedRun.raw_output.extracted
+              ? JSON.stringify(cachedRun.raw_output.extracted)
+              : null;
+
+        if (candidateRawText !== null) {
+          const reparsed = parseExtractionOutput(candidateRawText);
+          if (reparsed.ok) {
+            extracted = reparsed.data;
+            rawTextToSave =
+              typeof cachedRun.raw_output.rawText === "string"
+                ? cachedRun.raw_output.rawText
+                : null;
+            reusedFromRunId = cachedRun.id;
+          }
+        }
+      }
+
+      if (!extracted) {
         const capCheck = await geminiGate.limiter.tryConsume(
           geminiGate.dailyCallCap
         );
@@ -464,6 +483,7 @@ export async function processExtractBillJob(deps: {
           fetchFn: geminiGate.fetchFn,
         });
         extracted = liveResult.data;
+        rawTextToSave = liveResult.rawText;
         inputTokens = liveResult.inputTokens;
         outputTokens = liveResult.outputTokens;
         costUsd = liveResult.costUsd;
@@ -621,6 +641,7 @@ export async function processExtractBillJob(deps: {
               fileHashes: allowCheck.fileHashes,
               fixtureIds: allowCheck.fixtureIds,
               reusedFromRunId,
+              ...(rawTextToSave !== null ? { rawText: rawTextToSave } : {}),
               extracted,
             }),
           ]

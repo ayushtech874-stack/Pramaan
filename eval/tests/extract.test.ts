@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { GroundTruthBillSchema } from "@pramaan/shared";
+import { GroundTruthBillSchema, PARSER_VERSION } from "@pramaan/shared";
 import {
   assertSyntheticOnly,
   extractBillPage,
@@ -160,5 +160,34 @@ describe("Phase 2(b): Free-Tier Guardrails, Provider & Extraction CLI (Mocked)",
     const currencyTotal = structuredClone(sample);
     currencyTotal.totals.total = "Rs. 390.00";
     expect(parseExtractionOutput(JSON.stringify(currencyTotal)).ok).toBe(false);
+  });
+
+  it("keeps only first non-empty line of raw_name normalized to NFC and bumps parser version to v3", async () => {
+    expect(PARSER_VERSION).toBe("v3");
+
+    const sample = JSON.parse(
+      await fs.readFile(
+        path.resolve(__dirname, "../synthetic/syn-kirana-001.json"),
+        "utf8"
+      )
+    );
+
+    const multilineAndNfd = structuredClone(sample);
+    // NFD "ताज़ा" uses U+091C + U+093C (which NFC normalizes to U+095B "ज़" in Devanagari; wait: "ज़" in NFD is U+091C + U+093C, NFC is U+095B!)
+    const nfdZa = "\u0924\u093e\u091c\u093c\u093e \u0926\u0942\u0927 500 \u092e\u093f\u0932\u0940";
+    const expectedNfc = nfdZa.normalize("NFC");
+    multilineAndNfd.items[0].raw_name = `\n   \n  ${nfdZa}  \r\n8 pkt x 27.00 (5.00% tax)\n`;
+
+    const res = parseExtractionOutput(JSON.stringify(multilineAndNfd));
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.data.items[0].raw_name).toBe(expectedNfc);
+      expect(res.data.items[0].raw_name.includes("\n")).toBe(false);
+    }
+
+    // Whitespace-only raw_name collapses to "" and is rejected by schema
+    const blankName = structuredClone(sample);
+    blankName.items[0].raw_name = "  \r\n\t \n ";
+    expect(parseExtractionOutput(JSON.stringify(blankName)).ok).toBe(false);
   });
 });

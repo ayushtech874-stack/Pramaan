@@ -6,6 +6,7 @@ import { Redis } from "ioredis";
 import pg from "pg";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PARSER_VERSION, PROMPT_VERSION } from "@pramaan/shared";
 import { runMigrations } from "../../api/src/db/migrate.js";
 import { createAppPool, withShopTransaction } from "../../api/src/db/pool.js";
 import { loadWorkerConfig } from "../src/config.js";
@@ -645,5 +646,119 @@ describe("Phase 7(b): Synthetic-Allowlist Gemini Worker Gate (Mocked HTTP)", () 
     // candidatesTokenCount=350 + thoughtsTokenCount=650 = 1000 ($2.50/1M = $0.0025)
     expect(res.outputTokens).toBe(1000);
     expect(res.costUsd).toBe(0.00286);
+  });
+
+  it("reuses a prior parser_version='v2' saved extraction under v3 without calling Gemini and re-parses multiline NFD raw_name", async () => {
+    const syn013Bytes = await fs.readFile(
+      path.resolve(process.cwd(), "eval/synthetic/syn-kirana-013.png")
+    );
+    const storage = new MemoryWorkerStorage();
+    const priorBillId = await seedBill([{ bytes: syn013Bytes, storage }]);
+    const fileHash = crypto.createHash("sha256").update(syn013Bytes).digest("hex");
+    const nfdMultiline =
+      "\u0924\u093e\u091c\u093c\u093e \u0926\u0942\u0927 500 \u092e\u093f\u0932\u0940\n8 pkt x 27.00";
+    const expectedNfcFirstLine =
+      "\u0924\u093e\u091c\u093c\u093e \u0926\u0942\u0927 500 \u092e\u093f\u0932\u0940".normalize("NFC");
+
+    const priorRunId = await withShopTransaction(appPool, shopId, async (c) => {
+      const r = await c.query<{ id: string }>(
+        `INSERT INTO extraction_runs (
+           shop_id, bill_id, model, prompt_version, parser_version,
+           input_tokens, output_tokens, cost_usd, latency_ms, raw_output, status
+         ) VALUES ($1, $2, $3, $4, 'v2', 1200, 350, 0.001235, 2100, $5, 'ok')
+         RETURNING id`,
+        [
+          shopId,
+          priorBillId,
+          "gemini-3.5-flash-lite",
+          PROMPT_VERSION,
+          JSON.stringify({
+            isMock: false,
+            isSyntheticAllowlisted: true,
+            fileHashes: [fileHash],
+            fixtureIds: ["syn-kirana-013"],
+            extracted: {
+              supplier: { name: "Mahalaxmi Provision Mart", gstin: "27AABCM1234R1Z5" },
+              bill: { number: "SYN-11", date: "2026-10-10" },
+              items: [
+                {
+                  raw_name: nfdMultiline,
+                  quantity: "8",
+                  free_quantity: null,
+                  unit: "pkt",
+                  rate: "27.00",
+                  discount: null,
+                  tax_rate: "0.00",
+                  tax_amount: null,
+                  amount: "216.00",
+                  batch: null,
+                  expiry: null,
+                  bbox: { page: 1, box: [120, 40, 160, 920] },
+                },
+              ],
+              totals: {
+                taxable: "216.00",
+                cgst: "0.00",
+                sgst: "0.00",
+                igst: "0.00",
+                other: "0.00",
+                round_off: "0.00",
+                total: "216.00",
+              },
+              bboxes: {},
+            },
+          }),
+        ]
+      );
+      return r.rows[0].id;
+    });
+
+    const newBillId = await seedBill([{ bytes: syn013Bytes, storage }]);
+    let fetchCalls = 0;
+    const gate: SyntheticGeminiGateConfig = {
+      nodeEnv: "test",
+      enableSyntheticGemini: true,
+      apiKey: "fake-demo-key",
+      model: "gemini-3.5-flash-lite",
+      dailyCallCap: 20,
+      limiter: new InMemoryDailyCallLimiter(),
+      fetchFn: async () => {
+        fetchCalls += 1;
+        return makeMockGeminiResponse();
+      },
+    };
+
+    const res = await processExtractBillJob({
+      pool: appPool,
+      storage,
+      data: { shopId, billId: newBillId },
+      geminiGate: gate,
+    });
+
+    expect(res.outcome).toBe("processed");
+    expect(fetchCalls).toBe(0);
+
+    const saved = await withShopTransaction(appPool, shopId, async (c) => {
+      const itemsRes = await c.query<{ raw_name: string }>(
+        "SELECT raw_name FROM line_items WHERE bill_id = $1 ORDER BY row_index",
+        [newBillId]
+      );
+      const runRes = await c.query<{
+        parser_version: string;
+        raw_output: { reusedFromRunId?: string | null };
+      }>(
+        "SELECT parser_version, raw_output FROM extraction_runs WHERE bill_id = $1 ORDER BY created_at DESC LIMIT 1",
+        [newBillId]
+      );
+      return {
+        rawName: itemsRes.rows[0]?.raw_name,
+        parserVersion: runRes.rows[0]?.parser_version,
+        reusedFromRunId: runRes.rows[0]?.raw_output?.reusedFromRunId,
+      };
+    });
+
+    expect(saved.rawName).toBe(expectedNfcFirstLine);
+    expect(saved.parserVersion).toBe(PARSER_VERSION);
+    expect(saved.reusedFromRunId).toBe(priorRunId);
   });
 });
