@@ -1,8 +1,8 @@
 # Pramaan — Progress Tracker
 
 ## Current Phase
-**Phase 10 — All 4 Dependency Security Upgrades Complete (`sharp@0.35.6`, `bullmq@6.9.13`, `zod@4.6.7`, `vitest@5.1.2` — `npm audit`: 0 vulnerabilities; ready for Step 10(c))**
-*(Approved Phase 10 order: `10(a)` committed `9d4b787`; `10(b)` committed `cbe4baf`; `sharp@0.35.6` `e342a00` CI green; `bullmq@6.9.13` `12feee8` CI green; `zod@4.6.7` `6c3e2d8` CI green; `vitest@5.1.2` pushed; `10(c)` offline `dev`/`test` split next; Deployment Option A chosen; Phases 8 & 9 deferred to "do later")*
+**Phase 10 — Step 10(c) Offline Prep Complete (`--split`, `--dry-run`, `dev`/`test` Reporting & Prompt/Parser Parity Verified; awaiting user approval before calling Gemini)**
+*(Approved Phase 10 order: `10(a)` committed `9d4b787`; `10(b)` committed `cbe4baf`; 4 dependency upgrades `e342a00`–`29d9fb1` CI green with `npm audit`: 0 vulnerabilities; `10(c)` offline split & `--dry-run` done (`10` cached, `30` new `gemini-3.5-flash-lite` calls needed); `10(e)` README & 3-min demo script after eval; Deployment Option A chosen; Phases 8 & 9 deferred to "do later")*
 
 ## Done
 - **Phase 0:** Rules (`AGENTS.md`, `CLAUDE.md`), `docs/spec.md`, `docs/PROGRESS.md`, `docs/CHECKLIST.md`, `docs/journal/`.
@@ -49,8 +49,8 @@
 - **Phases 8–9 (Pharmacy, Hardware):** **Deferred ("do later")** per user decision so v1 Kirana finishes cleanly for summer 2027 internship demos.
 - **Phase 10 Plan (Approved with Option A):**
   1. **Step 10(a) — Number Display & Polish (Committed `9d4b787`):** Added `formatQuantityDisplay`, `formatQuantityWithUnit`, `formatDecimalMin2`, and decimal-value comparison in `hasUnsavedBillChanges` (`apps/web/src/lib/review-helpers.ts`), updated `BillReviewPage.tsx` and `ProductsPage.tsx` (`"4 bag"`, `"4000 g"`, `"25.00"`, `"1000 g"`), verified on screen + 26/26 test files (123/123 tests).
-  2. **Step 10(b) — Security Review & Hardening + CI/Playwright E2E (Built, awaiting commit review):** Added `helmet` CSP/frameguard/referrer/nosniff/`x-powered-by` disable on API (`app.ts`) and matching dev/preview headers in Vite (`vite.config.ts`) keeping bill images (`S3_ENDPOINT`), downloads, and fonts working; added `refreshRateLimiter` (`POST /v1/auth/refresh`) and `exportLimiter` (`GET /v1/exports/*` & `/v1/bills/:id/export.csv`); pinned `ResponseContentType` & `ResponseContentDisposition` on presigned S3 URLs + `X-Content-Type-Options: nosniff` & `Cache-Control: no-store` on CSV/ZIP downloads; audited `npm audit` (no `--force`); added `.github/workflows/ci.yml` and `e2e/login-and-cross-shop.spec.ts` (27/27 Vitest files 126/126 tests + Playwright E2E 1/1 passed).
-  3. **Step 10(c) — Offline `dev` (`26`) vs `test` (`14`) Split Reporting (Pending):** Add `--split` and separate `bySplit` reporting to `eval/src/run-eval.ts` + tests offline first; ask user before any live Gemini calls.
+  2. **Step 10(b) — Security Review & Hardening + CI/Playwright E2E (Committed `cbe4baf`, CI green + 4 dep upgrades green):** Added `helmet`, `/v1/auth/refresh` & export rate limits, safe S3/download headers, GitHub Actions CI, Playwright E2E, and upgraded `sharp`, `bullmq`, `zod`, `vitest` (`0` audit vulnerabilities).
+  3. **Step 10(c) — Offline `dev` (`26`) vs `test` (`14`) Split & Dry Run (Done — zero Gemini calls):** Added `--split dev|test|all`, `--dry-run`, `bySplit: { dev, test }`, `failedBillIds`, `notRunBillIds`, and `syn-kirana-007`/`010` previously-seen note to `eval/src/run-eval.ts`; verified `eval` and `apps/worker` share identical `EXTRACTION_PROMPT`, `PROMPT_VERSION` (`v1`), `PARSER_VERSION` (`v2`), and `parseExtractionOutput` from `@pramaan/shared`; dry run confirms `10` cached (`001–010`) and `30` new `gemini-3.5-flash-lite` calls needed (`20 dev`, `10 test`). *(Live 30-bill run awaits explicit approval.)*
   4. **Step 10(d) — Deployment (Option A Chosen, Deferred):** Local demo video + clean `README.md` first; live production serving, managed Postgres `BYPASSRLS` adaptation, and production worker are deferred and documented as known limits.
   5. **Step 10(e) — Final `README.md`, Screenshots & 3-Minute Demo Script (Pending):** Honest framing (problem is assumed, tested on synthetic bills only, no shop pilot).
 

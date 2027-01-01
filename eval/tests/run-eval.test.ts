@@ -3,8 +3,24 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  EXTRACTION_PROMPT as SHARED_PROMPT,
+  PARSER_VERSION as SHARED_PARSER_VERSION,
+  PROMPT_VERSION as SHARED_PROMPT_VERSION,
+  parseExtractionOutput as sharedParseExtractionOutput,
+} from "@pramaan/shared";
+import {
+  EXTRACTION_PROMPT,
+  PARSER_VERSION,
+  PROMPT_VERSION,
+  parseExtractionOutput,
+} from "../src/extract.js";
 import type { FetchLike } from "../src/provider.js";
-import { runEvalBatch } from "../src/run-eval.js";
+import {
+  dryRunEvalBatch,
+  parseCliArgs,
+  runEvalBatch,
+} from "../src/run-eval.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SYNTHETIC_DIR = path.resolve(__dirname, "../synthetic");
@@ -157,6 +173,7 @@ describe("Phase 2(b): Batch Eval Runner (Mocked, Zero Live API Calls)", () => {
 
     expect(interrupted.attemptedOrCached).toBe(1);
     expect(interrupted.overall.failedBills).toBe(1);
+    expect(interrupted.failedBillIds).toEqual(["syn-kirana-001"]);
     expect(interrupted.overall.schemaValidRate).toBe(0);
     expect(interrupted.notRunBillIds).toEqual([
       "syn-kirana-002",
@@ -176,26 +193,17 @@ describe("Phase 2(b): Batch Eval Runner (Mocked, Zero Live API Calls)", () => {
 
     expect(resumed.skippedFromCache).toBe(1);
     expect(resumed.newlyExecuted).toBe(2);
+    expect(resumed.failedBillIds).toEqual(["syn-kirana-001"]);
     expect(resumed.notRunBillIds).toEqual([]);
     expect(resumed.stoppedReason).toBeNull();
     expect(resumed.overall.totalBills).toBe(3);
     expect(resumed.overall.failedBills).toBe(1);
+    expect(resumed.bySplit.dev.totalBills).toBe(3);
+    expect(resumed.bySplit.dev.failedBills).toBe(1);
   });
 
-  it("reports separate slices for Hindi, blurred, and rotated bills across all 10 synthetic bills", async () => {
+  it("reports separate slices for Hindi, blurred, and rotated bills and separates dev vs test splits", async () => {
     const resultsDir = await makeTempDir();
-
-    const mockFetch: FetchLike = async (_url, init) => {
-      // Match the exact bill by looking at base64 length/prefix or simply return each bill in order
-      void init;
-      return new Response(
-        JSON.stringify({
-          candidates: [{ content: { parts: [{ text: "{}" }] } }],
-          usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 400 },
-        }),
-        { status: 200 }
-      );
-    };
 
     // Return matching ground-truth JSON in file order
     let idx = 0;
@@ -211,7 +219,6 @@ describe("Phase 2(b): Batch Eval Runner (Mocked, Zero Live API Calls)", () => {
         { status: 200 }
       );
     };
-    void mockFetch;
 
     const summary = await runEvalBatch({
       modelId: "gemini-3.5-flash-lite",
@@ -221,11 +228,117 @@ describe("Phase 2(b): Batch Eval Runner (Mocked, Zero Live API Calls)", () => {
       fetchImpl: orderedFetch,
     });
 
+    expect(summary.split).toBe("all");
     expect(summary.overall.totalBills).toBe(40);
+    expect(summary.bySplit.dev.totalBills).toBe(26);
+    expect(summary.bySplit.test.totalBills).toBe(14);
+    expect(summary.failedBillIds).toEqual([]);
+    expect(summary.notRunBillIds).toEqual([]);
+    expect(summary.previouslySeenTestBills).toEqual([
+      "syn-kirana-007",
+      "syn-kirana-010",
+    ]);
+    expect(summary.previouslySeenNote).toContain("syn-kirana-007");
     expect(summary.bySlice.hindi.totalBills).toBeGreaterThanOrEqual(4);
     expect(summary.bySlice.blurred.totalBills).toBeGreaterThanOrEqual(3);
     expect(summary.bySlice.rotated.totalBills).toBeGreaterThanOrEqual(3);
     expect(summary.bySlice.hindi.keyHeaderAccuracy).toBe(1);
+  });
+
+  it("supports --split dev, --split test, and --dry-run without an API key or network call", async () => {
+    const resultsDir = await makeTempDir();
+
+    // Pre-populate cache with syn-kirana-007 via mocked run on --split test --limit 1
+    let idx = 0;
+    const testBillIds = [
+      "syn-kirana-007",
+      "syn-kirana-008",
+      "syn-kirana-009",
+      "syn-kirana-010",
+    ];
+    const mockFetch: FetchLike = async () => {
+      const id = testBillIds[idx++];
+      const json = await fs.readFile(path.join(SYNTHETIC_DIR, `${id}.json`), "utf8");
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: json }] } }],
+          usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 400 },
+        }),
+        { status: 200 }
+      );
+    };
+
+    const oneTest = await runEvalBatch({
+      modelId: "gemini-3.5-flash-lite",
+      split: "test",
+      limit: 1,
+      resultsDir,
+      delayMs: 0,
+      env: { GEMINI_API_KEY: "test-key" },
+      fetchImpl: mockFetch,
+    });
+    expect(oneTest.split).toBe("test");
+    expect(oneTest.overall.totalBills).toBe(1);
+    expect(oneTest.bySplit.test.totalBills).toBe(1);
+    expect(oneTest.bySplit.dev.totalBills).toBe(0);
+    expect(oneTest.previouslySeenTestBills).toEqual(["syn-kirana-007"]);
+
+    // --dry-run needs NO API key or fetch and reports cached vs uncached across dev & test
+    const dryAll = await dryRunEvalBatch({
+      modelId: "gemini-3.5-flash-lite",
+      split: "all",
+      resultsDir,
+    });
+    expect(dryAll.dryRun).toBe(true);
+    expect(dryAll.totalBillsInSet).toBe(40);
+    expect(dryAll.cachedCount).toBe(1);
+    expect(dryAll.newCallsNeeded).toBe(39);
+    expect(dryAll.cachedBillIds).toEqual(["syn-kirana-007"]);
+    expect(dryAll.bySplit.dev).toEqual({
+      total: 26,
+      cachedCount: 0,
+      newCallsNeeded: 26,
+    });
+    expect(dryAll.bySplit.test).toEqual({
+      total: 14,
+      cachedCount: 1,
+      newCallsNeeded: 13,
+    });
+
+    const dryDev = await dryRunEvalBatch({
+      modelId: "gemini-3.5-flash-lite",
+      split: "dev",
+      resultsDir,
+    });
+    expect(dryDev.totalBillsInSet).toBe(26);
+    expect(dryDev.cachedCount).toBe(0);
+    expect(dryDev.newCallsNeeded).toBe(26);
+    expect(dryDev.previouslySeenTestBills).toEqual([]);
+
+    expect(parseCliArgs(["--model", "gemini-3.5-flash-lite", "--split", "test", "--dry-run"])).toEqual({
+      modelId: "gemini-3.5-flash-lite",
+      split: "test",
+      limit: undefined,
+      dryRun: true,
+    });
+    expect(() => parseCliArgs(["--split", "invalid"])).toThrow(/--split must be one of/i);
+  });
+
+  it("shares identical prompt, promptVersion, parserVersion, and parser with the app worker", async () => {
+    expect(EXTRACTION_PROMPT).toBe(SHARED_PROMPT);
+    expect(PROMPT_VERSION).toBe(SHARED_PROMPT_VERSION);
+    expect(PARSER_VERSION).toBe(SHARED_PARSER_VERSION);
+    expect(parseExtractionOutput).toBe(sharedParseExtractionOutput);
+
+    const workerGateSource = await fs.readFile(
+      path.resolve(__dirname, "../../apps/worker/src/gemini-gate.ts"),
+      "utf8"
+    );
+    expect(workerGateSource).toContain("EXTRACTION_PROMPT");
+    expect(workerGateSource).toContain("PROMPT_VERSION");
+    expect(workerGateSource).toContain("PARSER_VERSION");
+    expect(workerGateSource).toContain("parseExtractionOutput");
+    expect(workerGateSource).toContain('from "@pramaan/shared"');
   });
 
   it("refuses real bills in a private directory", async () => {

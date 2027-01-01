@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import {
   ExtractionResultSchema,
   GroundTruthBillSchema,
+  PARSER_VERSION,
+  parseExtractionOutput,
   type ExtractionResult,
   type GroundTruthBill,
 } from "@pramaan/shared";
@@ -36,6 +38,11 @@ const DEFAULT_SYNTHETIC_DIR = path.resolve(__dirname, "../synthetic");
 const DEFAULT_RESULTS_DIR = path.resolve(__dirname, "../results");
 
 const DEVANAGARI_RE = /[\u0900-\u097F]/;
+const PREVIOUSLY_SEEN_TEST_BILLS = new Set(["syn-kirana-007", "syn-kirana-010"]);
+const PREVIOUSLY_SEEN_NOTE =
+  "syn-kirana-007 and syn-kirana-010 (test split) failed schema validation in v1 and were already inspected before parser v2.";
+
+export type EvalSplit = "dev" | "test" | "all";
 
 export interface SavedBillResult {
   status: "done";
@@ -55,13 +62,23 @@ export interface SavedBillResult {
 
 export interface EvalSummary {
   modelId: ModelId;
+  split: EvalSplit;
+  promptVersion: string;
+  parserVersion: string;
   totalBillsInSet: number;
   attemptedOrCached: number;
   skippedFromCache: number;
   newlyExecuted: number;
+  failedBillIds: string[];
   notRunBillIds: string[];
+  previouslySeenTestBills: string[];
+  previouslySeenNote: string | null;
   stoppedReason: string | null;
   overall: AggregateReport;
+  bySplit: {
+    dev: AggregateReport;
+    test: AggregateReport;
+  };
   bySlice: {
     hindi: AggregateReport;
     blurred: AggregateReport;
@@ -69,8 +86,29 @@ export interface EvalSummary {
   };
 }
 
+export interface DryRunReport {
+  dryRun: true;
+  modelId: ModelId;
+  split: EvalSplit;
+  promptVersion: string;
+  parserVersion: string;
+  promptHash: string;
+  totalBillsInSet: number;
+  cachedCount: number;
+  newCallsNeeded: number;
+  cachedBillIds: string[];
+  uncachedBillIds: string[];
+  bySplit: {
+    dev: { total: number; cachedCount: number; newCallsNeeded: number };
+    test: { total: number; cachedCount: number; newCallsNeeded: number };
+  };
+  previouslySeenTestBills: string[];
+  previouslySeenNote: string | null;
+}
+
 export interface RunEvalOptions {
   modelId: ModelId;
+  split?: EvalSplit;
   limit?: number;
   syntheticDir?: string;
   resultsDir?: string;
@@ -96,9 +134,147 @@ function sleep(ms: number): Promise<void> {
   return ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
 }
 
+async function loadTargetBills(options: {
+  syntheticDir: string;
+  split: EvalSplit;
+  limit?: number;
+}): Promise<Array<{ bill: GroundTruthBill; imagePath: string }>> {
+  const entries = (await fs.readdir(options.syntheticDir))
+    .filter((f) => f.endsWith(".json"))
+    .sort();
+
+  const bills: Array<{ bill: GroundTruthBill; imagePath: string }> = [];
+  for (const file of entries) {
+    const jsonPath = path.join(options.syntheticDir, file);
+    const bill = GroundTruthBillSchema.parse(
+      JSON.parse(await fs.readFile(jsonPath, "utf8"))
+    );
+    const imagePath = path.join(options.syntheticDir, `${bill.meta.bill_id}.png`);
+    assertSyntheticOnly({ imagePath, groundTruth: bill });
+    bills.push({ bill, imagePath });
+  }
+
+  const splitCheck = validateSupplierSplit(bills.map((b) => b.bill));
+  if (!splitCheck.valid) {
+    throw new Error(
+      `Supplier overlap between dev and test: ${splitCheck.overlappingSuppliers.join(", ")}`
+    );
+  }
+
+  const filtered =
+    options.split === "all"
+      ? bills
+      : bills.filter((b) => b.bill.meta.split === options.split);
+
+  return options.limit !== undefined
+    ? filtered.slice(0, options.limit)
+    : filtered;
+}
+
+async function readMatchingCache(
+  resultPath: string,
+  modelId: ModelId,
+  imageSha256: string,
+  promptHash: string
+): Promise<SavedBillResult | null> {
+  try {
+    const raw = await fs.readFile(resultPath, "utf8");
+    const parsed = JSON.parse(raw) as SavedBillResult;
+    if (
+      parsed.status === "done" &&
+      parsed.modelId === modelId &&
+      parsed.imageSha256 === imageSha256 &&
+      parsed.promptHash === promptHash
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Inspects cache and reports how many new calls would be required for `modelId`
+ * and `split`, making zero network/API calls and writing zero files.
+ */
+export async function dryRunEvalBatch(
+  options: RunEvalOptions
+): Promise<DryRunReport> {
+  const split = options.split ?? "all";
+  const syntheticDir = options.syntheticDir ?? DEFAULT_SYNTHETIC_DIR;
+  const resultsDir = path.join(
+    options.resultsDir ?? DEFAULT_RESULTS_DIR,
+    options.modelId
+  );
+  const promptHash = options.promptHashOverride ?? getPromptHash();
+  const targetBills = await loadTargetBills({
+    syntheticDir,
+    split,
+    limit: options.limit,
+  });
+
+  const cachedBillIds: string[] = [];
+  const uncachedBillIds: string[] = [];
+  const bySplit = {
+    dev: { total: 0, cachedCount: 0, newCallsNeeded: 0 },
+    test: { total: 0, cachedCount: 0, newCallsNeeded: 0 },
+  };
+  const previouslySeenTestBills: string[] = [];
+
+  for (const { bill, imagePath } of targetBills) {
+    const billId = bill.meta.bill_id;
+    const billSplit = bill.meta.split;
+    if (PREVIOUSLY_SEEN_TEST_BILLS.has(billId)) {
+      previouslySeenTestBills.push(billId);
+    }
+
+    const imageBytes = await fs.readFile(imagePath);
+    const imageSha256 = crypto
+      .createHash("sha256")
+      .update(imageBytes)
+      .digest("hex");
+    const resultPath = path.join(resultsDir, `${billId}.json`);
+    const cached = await readMatchingCache(
+      resultPath,
+      options.modelId,
+      imageSha256,
+      promptHash
+    );
+
+    bySplit[billSplit].total++;
+    if (cached) {
+      cachedBillIds.push(billId);
+      bySplit[billSplit].cachedCount++;
+    } else {
+      uncachedBillIds.push(billId);
+      bySplit[billSplit].newCallsNeeded++;
+    }
+  }
+
+  return {
+    dryRun: true,
+    modelId: options.modelId,
+    split,
+    promptVersion: PROMPT_VERSION,
+    parserVersion: PARSER_VERSION,
+    promptHash,
+    totalBillsInSet: targetBills.length,
+    cachedCount: cachedBillIds.length,
+    newCallsNeeded: uncachedBillIds.length,
+    cachedBillIds,
+    uncachedBillIds,
+    bySplit,
+    previouslySeenTestBills,
+    previouslySeenNote:
+      previouslySeenTestBills.length > 0 ? PREVIOUSLY_SEEN_NOTE : null,
+  };
+}
+
 export async function runEvalBatch(
   options: RunEvalOptions
 ): Promise<EvalSummary> {
+  const split = options.split ?? "all";
   const syntheticDir = options.syntheticDir ?? DEFAULT_SYNTHETIC_DIR;
   const resultsDir = path.join(
     options.resultsDir ?? DEFAULT_RESULTS_DIR,
@@ -113,35 +289,18 @@ export async function runEvalBatch(
     fetchImpl: options.fetchImpl,
   });
 
-  const entries = (await fs.readdir(syntheticDir))
-    .filter((f) => f.endsWith(".json"))
-    .sort();
-
-  const bills: Array<{ bill: GroundTruthBill; imagePath: string }> = [];
-  for (const file of entries) {
-    const jsonPath = path.join(syntheticDir, file);
-    const bill = GroundTruthBillSchema.parse(
-      JSON.parse(await fs.readFile(jsonPath, "utf8"))
-    );
-    const imagePath = path.join(syntheticDir, `${bill.meta.bill_id}.png`);
-    assertSyntheticOnly({ imagePath, groundTruth: bill });
-    bills.push({ bill, imagePath });
-  }
-
-  const splitCheck = validateSupplierSplit(bills.map((b) => b.bill));
-  if (!splitCheck.valid) {
-    throw new Error(
-      `Supplier overlap between dev and test: ${splitCheck.overlappingSuppliers.join(", ")}`
-    );
-  }
-
-  const targetBills =
-    options.limit !== undefined ? bills.slice(0, options.limit) : bills;
+  const targetBills = await loadTargetBills({
+    syntheticDir,
+    split,
+    limit: options.limit,
+  });
 
   await fs.mkdir(resultsDir, { recursive: true });
 
   const scores: Array<{ bill: GroundTruthBill; score: BillScore }> = [];
+  const failedBillIds: string[] = [];
   const notRunBillIds: string[] = [];
+  const previouslySeenTestBills: string[] = [];
   let skippedFromCache = 0;
   let newlyExecuted = 0;
   let stoppedReason: string | null = null;
@@ -150,6 +309,9 @@ export async function runEvalBatch(
     const { bill, imagePath } = targetBills[i];
     const billId = bill.meta.bill_id;
     const resultPath = path.join(resultsDir, `${billId}.json`);
+    if (PREVIOUSLY_SEEN_TEST_BILLS.has(billId)) {
+      previouslySeenTestBills.push(billId);
+    }
 
     if (stoppedReason) {
       notRunBillIds.push(billId);
@@ -163,38 +325,38 @@ export async function runEvalBatch(
       .digest("hex");
 
     // Resume support: skip only if image hash, model, and prompt hash all match
-    let cached: SavedBillResult | null = null;
-    try {
-      const raw = await fs.readFile(resultPath, "utf8");
-      const parsed = JSON.parse(raw) as SavedBillResult;
-      if (
-        parsed.status === "done" &&
-        parsed.modelId === options.modelId &&
-        parsed.imageSha256 === imageSha256 &&
-        parsed.promptHash === promptHash
-      ) {
-        cached = parsed;
-      }
-    } catch {
-      cached = null;
-    }
+    const cached = await readMatchingCache(
+      resultPath,
+      options.modelId,
+      imageSha256,
+      promptHash
+    );
 
     if (cached) {
       skippedFromCache++;
-      const validExtracted =
-        cached.ok && cached.extracted
-          ? ExtractionResultSchema.safeParse(cached.extracted)
-          : null;
-      const score =
-        validExtracted?.success
-          ? scoreExtraction(bill, validExtracted.data, {
-              costUsd: cached.costUsd,
-              latencyMs: cached.latencyMs,
-            })
-          : scoreFailedExtraction(bill, {
-              costUsd: cached.costUsd,
-              latencyMs: cached.latencyMs,
-            });
+      const parsedFromCache = cached.rawText
+        ? parseExtractionOutput(cached.rawText)
+        : cached.ok && cached.extracted
+          ? (() => {
+              const s = ExtractionResultSchema.safeParse(cached.extracted);
+              return s.success
+                ? ({ ok: true, data: s.data } as const)
+                : ({ ok: false, error: "Invalid cached extraction" } as const);
+            })()
+          : ({ ok: false, error: cached.error ?? "Failed cached extraction" } as const);
+
+      const score = parsedFromCache.ok
+        ? scoreExtraction(bill, parsedFromCache.data, {
+            costUsd: cached.costUsd,
+            latencyMs: cached.latencyMs,
+          })
+        : scoreFailedExtraction(bill, {
+            costUsd: cached.costUsd,
+            latencyMs: cached.latencyMs,
+          });
+      if (score.failed) {
+        failedBillIds.push(billId);
+      }
       scores.push({ bill, score });
       continue;
     }
@@ -241,6 +403,9 @@ export async function runEvalBatch(
               costUsd: outcome.costUsd,
               latencyMs: outcome.latencyMs,
             });
+      if (score.failed) {
+        failedBillIds.push(billId);
+      }
       scores.push({ bill, score });
     } catch (err) {
       // Rate limit or network/API error: mark as "not run" (do not cache) and stop
@@ -255,6 +420,12 @@ export async function runEvalBatch(
   }
 
   const allScores = scores.map((s) => s.score);
+  const devScores = scores
+    .filter((s) => s.bill.meta.split === "dev")
+    .map((s) => s.score);
+  const testScores = scores
+    .filter((s) => s.bill.meta.split === "test")
+    .map((s) => s.score);
   const hindiScores = scores
     .filter((s) => isHindiBill(s.bill))
     .map((s) => s.score);
@@ -267,13 +438,24 @@ export async function runEvalBatch(
 
   const summary: EvalSummary = {
     modelId: options.modelId,
+    split,
+    promptVersion: PROMPT_VERSION,
+    parserVersion: PARSER_VERSION,
     totalBillsInSet: targetBills.length,
     attemptedOrCached: scores.length,
     skippedFromCache,
     newlyExecuted,
+    failedBillIds,
     notRunBillIds,
+    previouslySeenTestBills,
+    previouslySeenNote:
+      previouslySeenTestBills.length > 0 ? PREVIOUSLY_SEEN_NOTE : null,
     stoppedReason,
     overall: aggregateReport(allScores),
+    bySplit: {
+      dev: aggregateReport(devScores),
+      test: aggregateReport(testScores),
+    },
     bySlice: {
       hindi: aggregateReport(hindiScores),
       blurred: aggregateReport(blurredScores),
@@ -281,8 +463,9 @@ export async function runEvalBatch(
     },
   };
 
+  const summaryFile = split === "all" ? "summary.json" : `summary-${split}.json`;
   await fs.writeFile(
-    path.join(resultsDir, "summary.json"),
+    path.join(resultsDir, summaryFile),
     `${JSON.stringify(summary, null, 2)}\n`,
     "utf8"
   );
@@ -290,24 +473,39 @@ export async function runEvalBatch(
   return summary;
 }
 
-function parseCliArgs(argv: string[]): { modelId: ModelId; limit?: number } {
+export function parseCliArgs(argv: string[]): {
+  modelId: ModelId;
+  split: EvalSplit;
+  limit?: number;
+  dryRun: boolean;
+} {
   let modelId: ModelId = "gemini-3.5-flash-lite";
+  let split: EvalSplit = "all";
   let limit: number | undefined;
+  let dryRun = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--model" && argv[i + 1]) {
       modelId = argv[++i] as ModelId;
+    } else if (arg === "--split" && argv[i + 1]) {
+      const val = argv[++i];
+      if (val !== "dev" && val !== "test" && val !== "all") {
+        throw new Error("--split must be one of dev, test, all");
+      }
+      split = val;
     } else if (arg === "--limit" && argv[i + 1]) {
       const n = Number(argv[++i]);
       if (!Number.isInteger(n) || n <= 0) {
         throw new Error("--limit must be a positive integer");
       }
       limit = n;
+    } else if (arg === "--dry-run") {
+      dryRun = true;
     }
   }
 
-  return { modelId, limit };
+  return { modelId, split, limit, dryRun };
 }
 
 const isDirectRun =
@@ -315,16 +513,27 @@ const isDirectRun =
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isDirectRun) {
-  const { modelId, limit } = parseCliArgs(process.argv.slice(2));
-  runEvalBatch({ modelId, limit })
-    .then((summary) => {
-      console.log(JSON.stringify(summary, null, 2));
-      if (summary.stoppedReason) {
+  const { modelId, split, limit, dryRun } = parseCliArgs(process.argv.slice(2));
+  if (dryRun) {
+    dryRunEvalBatch({ modelId, split, limit })
+      .then((report) => {
+        console.log(JSON.stringify(report, null, 2));
+      })
+      .catch((err) => {
+        console.error(err instanceof Error ? err.message : err);
         process.exit(1);
-      }
-    })
-    .catch((err) => {
-      console.error(err instanceof Error ? err.message : err);
-      process.exit(1);
-    });
+      });
+  } else {
+    runEvalBatch({ modelId, split, limit })
+      .then((summary) => {
+        console.log(JSON.stringify(summary, null, 2));
+        if (summary.stoppedReason) {
+          process.exit(1);
+        }
+      })
+      .catch((err) => {
+        console.error(err instanceof Error ? err.message : err);
+        process.exit(1);
+      });
+  }
 }

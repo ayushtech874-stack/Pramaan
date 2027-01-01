@@ -151,4 +151,26 @@ Running `npm audit` (without `--force`) reported:
   - Replaced Vitest v3 (which depended on vulnerable `@vitest/mocker` and `tinypool`) with `vitest@^5.1.2`.
   - No timeouts were raised and no assertions were loosened. Typecheck, `27` Vitest files (`126` tests), Vite build, and Playwright E2E all passed cleanly, bringing both `npm audit` and `npm audit --omit=dev` down to **`found 0 vulnerabilities`**.
 
+---
+
+# Step 10(c) [Offline] — `dev`/`test` Split Reporting, `--dry-run` & Prompt/Parser Parity
+
+## 1. What Was Built and Why
+Before spending any more Gemini free-tier quota on bills `011`–`040`, we updated [eval/src/run-eval.ts](file:///d:/Pramaan/eval/src/run-eval.ts) offline so:
+1. `--split dev|test|all` filters target bills and reports **`bySplit.dev`** (`26` bills) and **`bySplit.test`** (`14` bills) separately alongside `hindi`, `blurred`, and `rotated` slices.
+2. **`--dry-run`** inspects `eval/results/<modelId>` against image SHA-256 and `promptHash` (`617b4a057a0de8ef`, `PROMPT_VERSION="v1"`, `PARSER_VERSION="v2"`) without requiring an API key, writing files, or calling any network API.
+3. **`failedBillIds`**, **`notRunBillIds`**, and `previouslySeenTestBills` (`syn-kirana-007`, `syn-kirana-010`) are explicitly reported so held-out test metrics stay honest.
+4. Verified that both eval ([extract.ts](file:///d:/Pramaan/eval/src/extract.ts)) and app worker ([gemini-gate.ts](file:///d:/Pramaan/apps/worker/src/gemini-gate.ts)) import the exact same `EXTRACTION_PROMPT`, `PROMPT_VERSION`, `PARSER_VERSION`, and `parseExtractionOutput` from `@pramaan/shared` ([extraction.ts](file:///d:/Pramaan/packages/shared/src/extraction.ts)), and that re-scoring cached raw outputs uses `parseExtractionOutput` too.
+
+## 2. Dry-Run Result (`gemini-3.5-flash-lite`)
+- `all` (`40` bills): **`10` cached** (`001`–`010`, promptHash `617b4a057a0de8ef` and all 10 image hashes matched), **`30` new calls needed** (`011`–`040`).
+- `dev` (`26` bills): `6` cached (`001`–`006`), `20` new calls needed.
+- `test` (`14` bills): `4` cached (`007`–`010`), `10` new calls needed (`007` and `010` flagged as previously inspected during v1/v2).
+
+## 3. 3 Questions for You to Answer Yourself
+1. Why must `--dry-run` check both `imageSha256` and `promptHash` before declaring a cached result reusable?
+2. Why does the Phase 10 report separate `bySplit.dev` (`26`) from `bySplit.test` (`14`) and note `syn-kirana-007` & `syn-kirana-010`?
+3. If the eval runner and worker did not share `parseExtractionOutput` from `@pramaan/shared`, how could an offline benchmark mislead you about app behavior?
+
+
 
